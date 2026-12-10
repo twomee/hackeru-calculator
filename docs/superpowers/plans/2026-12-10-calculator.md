@@ -366,14 +366,14 @@ Session-log facts (from inspecting a real log): one JSON object per line; only `
 **Interfaces:**
 - Produces: `redact(text: str, *, home: str, emails: Sequence[str]) -> str`; `render_session(lines: Iterable[str]) -> str`; `export(project_dir: Path, output: Path, *, home: str, emails: Sequence[str]) -> None`; CLI `python -m tools.export_transcript --project-dir <dir> --output dist/TRANSCRIPT.txt --email <addr>` (repeatable `--email`; `home` defaults to `Path.home()`).
 
-Render rules: `USER:` for user text, `ASSISTANT:` for assistant text, `ASSISTANT (thinking):` for thinking text, one line `[tool call] <name>: <description or first 120 chars of input>` per tool_use, one line `[tool result] <first 200 chars, newlines collapsed>` per tool_result, one line `[context] <first 80 chars>` for `isMeta` entries. Each entry prefixed with its timestamp. Malformed JSON lines → `[unreadable log line]`, never a crash.
+Render rules *(updated from the real log format)*: `USER:` for user text, `ASSISTANT:` for assistant text, `ASSISTANT (thinking):` for non-empty thinking, one line `[tool call] <name>: <description or first 120 chars of input>` per tool_use, one line `[tool result] <first 200 chars, whitespace collapsed>` per tool_result, `[context] <first 80 chars>` for `isMeta` entries, `SUBAGENT / SESSION MESSAGE:` + full text for `queued_command` attachments in prompt mode (subagent reports), `[background task] <summary>` for task notifications; other attachments/system entries skipped. Each entry prefixed with its timestamp. Malformed or non-object JSON lines → `[unreadable log line]`, never a crash.
 
 Output layout: a header note listing exactly what was redacted and why (spec §9); main sessions (`*.jsonl` directly in `project_dir`) ordered by first timestamp, each under `===== Session <id> (<first timestamp>) =====`; then `===== Appendix: subagent logs =====` with each subagent file rendered under its file name.
 
 - [ ] **Step 1: Failing tests** — `redact` masks the home path (`[REDACTED:home]`), each email (`[REDACTED:email]`), and token shapes `ghp_…`, `github_pat_…`, `sk-ant-…`, `AKIA[0-9A-Z]{16}` (`[REDACTED:secret]`), and leaves normal text unchanged; `render_session` over the fixture yields the expected labels in order, the meta line as `[context]`, and `[unreadable log line]` for a bad line; `export` on a `tmp_path` project with two sessions and one subagent file orders sessions by timestamp, ends with the appendix, starts with the redaction note, and contains no fixture email or home path.
 - [ ] **Step 2:** Run `pytest tests/tools -v --no-cov` → FAIL.
 - [ ] **Step 3:** Implement per the rules above; redaction is applied once to the fully rendered text.
-- [ ] **Step 4:** `pytest tests/tools -v --no-cov` → PASS; `mypy` clean. Run it for real into `dist/TRANSCRIPT.txt`, then `grep -c "<user email>\|/home/ido" dist/TRANSCRIPT.txt` → `0`, and skim the start and end for readability.
+- [ ] **Step 4:** `pytest tests/tools -v --no-cov` → PASS; `mypy` clean. Run it for real into `dist/TRANSCRIPT.txt`, then `grep -c "<user email>\|$HOME" dist/TRANSCRIPT.txt` → `0`, and skim the start and end for readability.
 - [ ] **Step 5:** Commit `#4 add transcript exporter`.
 
 ---

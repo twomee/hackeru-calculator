@@ -20,6 +20,7 @@ terminal escape sequence can't recolor or clear the user's terminal.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -57,9 +58,16 @@ _IGNORED_INVISIBLES = frozenset(
         "\u200d",  # zero-width joiner
         "\u2060",  # word joiner
         "\ufeff",  # byte-order mark / zero-width no-break space
-        "\u00ad",  # soft hyphen
     }
 )
+# Judged by how a terminal draws them, not by Unicode category: each of these has
+# display width 0. (The soft hyphen U+00AD is deliberately *not* here: terminals draw
+# it as "-", so "5<soft hyphen>-3" looks like 5--3 but would compute 5-3.)
+
+# Characters Python calls printable that still show as nothing (or blank) on screen.
+_BLANK_LOOKING = frozenset({"\u3164", "\u115f", "\u1160", "\uffa0", "\u2800"})
+_INVISIBLE_CATEGORIES = frozenset({"Mn", "Me", "Cf"})  # combining marks, format chars
+_SCIENTIFIC_NOTATION = re.compile(r"[0-9.][eE][+-]?[0-9]", re.ASCII)
 
 _NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
 _EXPRESSION = re.compile(rf"(?P<left>{_NUMBER})\s*(?P<op>[+\-*/])\s*(?P<right>{_NUMBER})", re.ASCII)
@@ -91,15 +99,26 @@ def clean_line(line: str) -> str:
     ).strip()
 
 
+def _is_hidden(ch: str) -> bool:
+    """True for characters that would be invisible, or act on the terminal, if echoed."""
+    if not ch.isprintable():
+        return True
+    return not ch.isascii() and (
+        unicodedata.category(ch) in _INVISIBLE_CATEGORIES or ch in _BLANK_LOOKING
+    )
+
+
 def _for_display(text: str) -> str:
-    """Escape control characters so echoed input can't drive the terminal."""
+    """Escape hidden characters so the user sees exactly what was typed, and echoed
+    input can't drive the terminal (e.g. an ANSI escape sequence)."""
     return "".join(
-        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text
+        ch.encode("unicode_escape").decode("ascii") if _is_hidden(ch) else ch for ch in text
     )
 
 
 def _unknown_operator_message(op: str) -> str:
-    hint = _OPERATOR_LOOK_ALIKES.get(op)
+    hints = {_OPERATOR_LOOK_ALIKES.get(ch) for ch in op}
+    hint = hints.pop() if len(hints) == 1 else None  # e.g. U+2212 once or twice -> "-"
     suggestion = f"; did you mean '{hint}'?" if hint else ""
     return f"unknown operator '{_for_display(op)}' (use + - * /{suggestion})"
 
@@ -114,13 +133,19 @@ def _could_not_parse_message(text: str) -> str:
 
 
 def parse_expression(line: str) -> ParsedExpression:
-    """Parse ``<number> <op> <number>``. Raises ``ParseError`` with a user-facing message.
+    """Parse one raw input line. Raises ``ParseError`` with a user-facing message."""
+    return parse_cleaned(clean_line(line))
 
-    ``line`` may be raw input: it goes through ``clean_line`` first.
-    """
-    text = clean_line(line)
+
+def parse_cleaned(text: str) -> ParsedExpression:
+    """Parse text that has already been through ``clean_line``."""
     match = _EXPRESSION.fullmatch(text)
     if match is None:
+        if _SCIENTIFIC_NOTATION.search(text):
+            raise ParseError(
+                _could_not_parse_message(text)
+                + " (scientific notation (like 1e5) is not supported)"
+            )
         unknown = _UNKNOWN_OPERATOR.fullmatch(text)
         if unknown is not None:
             raise ParseError(_unknown_operator_message(unknown["op"]))

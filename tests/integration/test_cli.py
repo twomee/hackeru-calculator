@@ -189,9 +189,12 @@ def test_broken_pipe_exits_quietly(tmp_path: Path) -> None:
             stderr=subprocess.PIPE,
         )
         assert process.stdout is not None
-        process.stdout.readline()  # like `| head -1`
-        process.stdout.close()
-        _, stderr = process.communicate(timeout=30)
+        try:
+            process.stdout.readline()  # like `| head -1`
+            process.stdout.close()
+            _, stderr = process.communicate(timeout=30)
+        finally:
+            process.kill()  # never leave a stray process behind if the test fails
     assert stderr == b""
     assert process.returncode == 141  # 128 + SIGPIPE, the shell convention
 
@@ -221,7 +224,7 @@ def test_closed_stdio_gives_one_line_error(redirect: str, message: str) -> None:
 def test_unwritable_stdout_gives_one_line_error() -> None:
     result = shell('echo "2 + 2" | "$PY" -m calculator > /dev/full')
     assert result.returncode == 1
-    assert result.stderr.startswith("error: cannot write output:")
+    assert result.stderr.startswith("error: input/output error:")
     assert len(result.stderr.strip().splitlines()) == 1
 
 
@@ -234,9 +237,12 @@ def test_real_sigint_exits_cleanly() -> None:
         text=True,
     )
     assert process.stdout is not None
-    process.stdout.readline()  # the banner: the REPL is now waiting for input
-    process.send_signal(signal.SIGINT)
-    stdout, stderr = process.communicate(timeout=30)
+    try:
+        process.stdout.readline()  # the banner: the REPL is now waiting for input
+        process.send_signal(signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=30)
+    finally:
+        process.kill()  # never leave a stray process behind if the test fails
     assert process.returncode == 0
     assert stderr == ""
     assert stdout.endswith(f"{GOODBYE}\n")
@@ -263,3 +269,10 @@ def test_huge_last_line_without_newline() -> None:
     assert session("9" * 5000) == (
         f"{BANNER}\n> Error: input too long (max 1000 characters)\n> \n{GOODBYE}\n"
     )
+
+
+def test_unreadable_stdin_gives_a_neutral_io_error() -> None:
+    result = shell('"$PY" -m calculator 0>>/dev/null')  # stdin opened write-only
+    assert result.returncode == 1
+    assert result.stderr.startswith("error: input/output error:")
+    assert len(result.stderr.strip().splitlines()) == 1

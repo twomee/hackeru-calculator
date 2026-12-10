@@ -138,15 +138,18 @@ def test_one_character_over_the_limit_is_rejected() -> None:
         "2\u20623",  # INVISIBLE TIMES: deleting it would read 23
         "\u202e5 - 2",  # RIGHT-TO-LEFT OVERRIDE ("Trojan Source"): may display as 2 - 5
         "5 - 2\u2066",  # bidi isolate
+        "5\u00ad-3",  # SOFT HYPHEN: terminals draw it as "-", so this looks like 5--3
+        "1\u00ad5 + 1",  # looks like 1-5 + 1
     ],
 )
 def test_meaningful_invisible_characters_are_rejected_not_deleted(line: str) -> None:
     with pytest.raises(ParseError) as error:
         parse_expression(line)
-    assert "\\u20" in str(error.value)  # shown escaped, so the user can see what was there
+    message = str(error.value)
+    assert "\\u20" in message or "\\xad" in message  # shown escaped, so the user sees it
 
 
-@pytest.mark.parametrize("char", ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad"])
+@pytest.mark.parametrize("char", ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"])
 def test_harmless_invisible_characters_are_ignored(char: str) -> None:
     assert parse_expression(f"2{char} + 3").right == Decimal(3)
 
@@ -163,3 +166,31 @@ def test_clean_line_normalizes_and_enforces_the_limit() -> None:
     assert clean_line("\u200b\n") == ""
     with pytest.raises(ParseError, match="input too long"):
         clean_line("quit" + " " * MAX_INPUT_LENGTH)
+
+
+@pytest.mark.parametrize(
+    ("line", "escaped"),
+    [
+        ("5\ufe0f + 1", "\\ufe0f"),  # variation selector: printable but invisible
+        ("5\u034f + 1", "\\u034f"),  # combining grapheme joiner
+        ("5\u3164 + 1", "\\u3164"),  # Hangul filler
+        ("5\u0301 + 1", "\\u0301"),  # combining acute accent
+    ],
+)
+def test_invisible_but_printable_characters_are_escaped_in_errors(line: str, escaped: str) -> None:
+    with pytest.raises(ParseError) as error:
+        parse_expression(line)
+    assert escaped in str(error.value)
+
+
+def test_repeated_look_alike_operator_gets_a_hint() -> None:
+    with pytest.raises(ParseError, match=re.escape("did you mean '-'?")):
+        parse_expression("2 \u2212\u2212 3")
+
+
+@pytest.mark.parametrize("line", ["2e3 + 1", "1E5 * 2", "2 + 1.5e-3"])
+def test_scientific_notation_gets_a_clear_message(line: str) -> None:
+    with pytest.raises(
+        ParseError, match=re.escape("scientific notation (like 1e5) is not supported")
+    ):
+        parse_expression(line)

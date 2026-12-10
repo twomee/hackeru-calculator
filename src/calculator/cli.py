@@ -14,7 +14,7 @@ from typing import TextIO
 from calculator.core import calculate
 from calculator.errors import CalculatorError, ParseError
 from calculator.formatting import format_result
-from calculator.parser import INPUT_TOO_LONG, MAX_INPUT_LENGTH, clean_line, parse_expression
+from calculator.parser import INPUT_TOO_LONG, MAX_INPUT_LENGTH, clean_line, parse_cleaned
 
 BANNER = "Calculator — type an expression like '2 + 3', 'help' for help, 'quit' to exit."
 HELP_TEXT = (
@@ -49,9 +49,9 @@ def _read_line(stream: TextIO) -> str | None:
     return None
 
 
-def evaluate(line: str) -> str:
-    """Return the formatted result of one expression. Raises ``CalculatorError``."""
-    expression = parse_expression(line)
+def evaluate(text: str) -> str:
+    """Return the formatted result of one cleaned line. Raises ``CalculatorError``."""
+    expression = parse_cleaned(text)
     result = calculate(expression.operator, expression.left, expression.right)
     return format_result(result)
 
@@ -122,6 +122,6 @@ def main() -> int:
         # The reader (e.g. `| head -1`) went away: that's normal, so exit quietly.
         _silence_stdout()
         return _EXIT_BROKEN_PIPE
-    except OSError as error:  # e.g. disk full when stdout is a file
+    except OSError as error:  # e.g. disk full when stdout is a file, unreadable stdin
         _silence_stdout()
-        return _fail(f"cannot write output: {error.strerror or error}")
+        return _fail(f"input/output error: {error.strerror or error}")

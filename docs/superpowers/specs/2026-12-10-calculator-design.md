@@ -130,7 +130,9 @@ Examples that must be rejected with a clear message: empty line (ignored, just r
   Longer lines are read in bounded chunks and rejected, never held in memory whole.
 - Any Unicode whitespace (e.g. a non-breaking space pasted from a web page) counts as a
   space. A short allowlist of invisible characters that can't change meaning (zero-width
-  space/joiners, word joiner, BOM, soft hyphen) is ignored. Every other invisible character
+  space/joiners, word joiner, BOM) is ignored. The list is judged by how a terminal draws
+  each character (display width 0); the soft hyphen is *not* on it, because terminals show
+  it as `-` (`5<soft hyphen>-3` looks like `5--3`). Every other invisible character
   (invisible plus/times, bidi overrides as in "Trojan Source") is rejected and shown
   escaped, because silently deleting it could change the answer. Digits stay ASCII-only
   for the same reason. Commands and blank lines use exactly the same cleanup.
@@ -139,8 +141,12 @@ Examples that must be rejected with a clear message: empty line (ignored, just r
 - Look-alike operators get a hint: `2 − 3` → `unknown operator '−' (use + - * /; did you
   mean '-'?)` (also dashes, `×`, `x`, `÷`, `∕`, `∗`, `·`, full-width `＋－＊／`). A look-alike
   inside a number (`−5 + 1`) adds `(did you mean '-' instead of '−'?)` to "could not parse".
-- Closed or unwritable stdin/stdout ends with one `error: …` line on stderr and exit
-  code 1, never a traceback.
+- Closed, unreadable or unwritable stdin/stdout ends with one `error: …` line on stderr
+  and exit code 1, never a traceback.
+- Invisible-but-printable characters (combining marks, variation selectors, Hangul filler)
+  are escaped in error messages too, so an error never shows a line that looks valid.
+- Scientific notation gets an explicit note: `2e3 + 1` → `could not parse … (scientific
+  notation (like 1e5) is not supported)`.
 - Invalid UTF-8 input becomes a "could not parse" error. If the output pipe closes
   (`| head`), the program exits quietly with code 141. Neither prints a traceback.
 

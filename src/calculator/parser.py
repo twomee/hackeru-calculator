@@ -35,13 +35,17 @@ _OPERATOR_LOOK_ALIKES = {
     "\u2212": "-",  # minus sign
     "\u2013": "-",  # en dash
     "\u2014": "-",  # em dash
+    "\u2010": "-",  # hyphen
+    "\u2011": "-",  # non-breaking hyphen
+    "\u2012": "-",  # figure dash
+    "\ufe63": "-",  # small hyphen-minus
     "\uff0d": "-",  # full-width hyphen-minus
     "\uff0b": "+",  # full-width plus
     "\u00d7": "*",  # multiplication sign
     "x": "*",
     "X": "*",
     "\u2217": "*",  # asterisk operator
-    "\u00b7": "*",  # middle dot
+    "\u00b7": "*' or '.",  # middle dot: multiplication, or a decimal point (2·5 = 2.5)
     "\uff0a": "*",  # full-width asterisk
     "\u00f7": "/",  # division sign
     "\u2215": "/",  # division slash
@@ -63,6 +67,14 @@ _IGNORED_INVISIBLES = frozenset(
 # Judged by how a terminal draws them, not by Unicode category: each of these has
 # display width 0. (The soft hyphen U+00AD is deliberately *not* here: terminals draw
 # it as "-", so "5<soft hyphen>-3" looks like 5--3 but would compute 5-3.)
+
+# Whitespace that is drawn blank, so treating it as a space can only split tokens.
+# An explicit list rather than str.isspace(): U+1680 OGHAM SPACE MARK is "whitespace"
+# to Python but is drawn as a dash, so "5 <U+1680>-3" would look like 5--3.
+_SPACES = frozenset(
+    " \t\n\r\v\f\x1c\x1d\x1e\x1f\x85\xa0\u2028\u2029\u202f\u205f\u3000"
+    + "".join(chr(code) for code in range(0x2000, 0x200B))  # en quad .. hair space
+)
 
 # Characters Python calls printable that still show as nothing (or blank) on screen.
 _BLANK_LOOKING = frozenset({"\u3164", "\u115f", "\u1160", "\uffa0", "\u2800"})
@@ -95,8 +107,8 @@ def clean_line(line: str) -> str:
     if len(line) > MAX_INPUT_LENGTH:
         raise ParseError(INPUT_TOO_LONG)
     return "".join(
-        " " if ch.isspace() else ch for ch in line if ch not in _IGNORED_INVISIBLES
-    ).strip()
+        " " if ch in _SPACES else ch for ch in line if ch not in _IGNORED_INVISIBLES
+    ).strip(" ")
 
 
 def _is_hidden(ch: str) -> bool:
@@ -104,7 +116,9 @@ def _is_hidden(ch: str) -> bool:
     if not ch.isprintable():
         return True
     return not ch.isascii() and (
-        unicodedata.category(ch) in _INVISIBLE_CATEGORIES or ch in _BLANK_LOOKING
+        unicodedata.category(ch) in _INVISIBLE_CATEGORIES
+        or ch in _BLANK_LOOKING
+        or ch.isspace()  # e.g. U+1680, which survives cleaning because it isn't blank
     )
 
 

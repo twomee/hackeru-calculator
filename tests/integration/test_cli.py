@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import calculator
+from calculator import cli
 from calculator.cli import BANNER, GOODBYE, HELP_TEXT, run
 from calculator.parser import MAX_INPUT_LENGTH
 
@@ -276,3 +277,64 @@ def test_unreadable_stdin_gives_a_neutral_io_error() -> None:
     assert result.returncode == 1
     assert result.stderr.startswith("error: input/output error:")
     assert len(result.stderr.strip().splitlines()) == 1
+
+
+def test_reader_closing_before_goodbye_still_exits_quietly() -> None:
+    # Like `(printf '2+2\\n'; sleep 1; printf 'quit\\n') | calc | head -n 2`.
+    process = subprocess.Popen(
+        [sys.executable, "-m", "calculator"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stdin is not None and process.stdout is not None
+    try:
+        process.stdin.write(b"2 + 2\n")
+        process.stdin.flush()
+        process.stdout.readline()  # banner
+        assert process.stdout.readline() == b"> 4\n"
+        process.stdout.close()  # the reader goes away
+        process.stdin.write(b"quit\n")
+        process.stdin.close()
+        returncode = process.wait(timeout=30)
+        assert process.stderr is not None
+        stderr = process.stderr.read()
+    finally:
+        process.kill()
+    assert stderr == b""
+    assert returncode == 141
+
+
+def test_second_ctrl_c_during_goodbye_exits_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    class InterruptOnGoodbye(io.StringIO):
+        def write(self, text: str, /) -> int:
+            if GOODBYE in text:
+                raise KeyboardInterrupt  # a second Ctrl-C while saying goodbye
+            return super().write(text)
+
+    class Interrupting(io.StringIO):
+        def readline(self, size: int | None = -1, /) -> str:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(sys, "stdin", Interrupting())
+    monkeypatch.setattr(sys, "stdout", InterruptOnGoodbye())
+    assert cli.main() == 130  # 128 + SIGINT
+
+
+class FakeTerminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_ctrl_d_mid_line_on_a_terminal_starts_a_new_line() -> None:
+    # Typing "2+2" then Ctrl-D: the terminal shows "> 2+2" with no newline. Printing "4"
+    # right after would read as "> 2+24".
+    out = io.StringIO()
+    assert run(FakeTerminal("2+2"), out) == 0
+    assert out.getvalue() == f"{BANNER}\n> \n4\n> \n{GOODBYE}\n"
+
+
+def test_error_line_is_not_written_to_stdout_when_stderr_is_closed() -> None:
+    result = shell('echo "2 + 2" | "$PY" -m calculator <&- 2>&-')
+    assert result.returncode == 1
+    assert "error:" not in result.stdout

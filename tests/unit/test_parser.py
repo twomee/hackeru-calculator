@@ -111,7 +111,10 @@ def test_control_characters_are_escaped_in_error_messages() -> None:
         ("2 \uff0b 3", "\uff0b", "+"),
         ("6 \u2215 3", "\u2215", "/"),
         ("2 \u2217 3", "\u2217", "*"),
-        ("2 \u00b7 3", "\u00b7", "*"),
+        ("2 \u2010 3", "\u2010", "-"),
+        ("2 \u2011 3", "\u2011", "-"),
+        ("2 \u2012 3", "\u2012", "-"),
+        ("2 \ufe63 3", "\ufe63", "-"),
     ],
 )
 def test_look_alike_operators_get_a_hint(line: str, symbol: str, hint: str) -> None:
@@ -132,21 +135,22 @@ def test_one_character_over_the_limit_is_rejected() -> None:
 
 
 @pytest.mark.parametrize(
-    "line",
+    ("line", "escaped"),
     [
-        "1\u20642 * 3",  # INVISIBLE PLUS: deleting it would compute 12 * 3
-        "2\u20623",  # INVISIBLE TIMES: deleting it would read 23
-        "\u202e5 - 2",  # RIGHT-TO-LEFT OVERRIDE ("Trojan Source"): may display as 2 - 5
-        "5 - 2\u2066",  # bidi isolate
-        "5\u00ad-3",  # SOFT HYPHEN: terminals draw it as "-", so this looks like 5--3
-        "1\u00ad5 + 1",  # looks like 1-5 + 1
+        ("1\u20642 * 3", "\\u2064"),  # INVISIBLE PLUS: deleting it would compute 12 * 3
+        ("2\u20623", "\\u2062"),  # INVISIBLE TIMES: deleting it would read 23
+        ("\u202e5 - 2", "\\u202e"),  # RIGHT-TO-LEFT OVERRIDE ("Trojan Source")
+        ("5 - 2\u2066", "\\u2066"),  # bidi isolate
+        ("5\u00ad-3", "\\xad"),  # SOFT HYPHEN: terminals draw it as "-" (looks like 5--3)
+        ("1\u00ad5 + 1", "\\xad"),  # looks like 1-5 + 1
+        ("5 \u1680-3", "\\u1680"),  # OGHAM SPACE MARK: isspace() but drawn as a dash
+        ("5-\u16803", "\\u1680"),
     ],
 )
-def test_meaningful_invisible_characters_are_rejected_not_deleted(line: str) -> None:
+def test_meaningful_invisible_characters_are_rejected_not_deleted(line: str, escaped: str) -> None:
     with pytest.raises(ParseError) as error:
         parse_expression(line)
-    message = str(error.value)
-    assert "\\u20" in message or "\\xad" in message  # shown escaped, so the user sees it
+    assert escaped in str(error.value)  # shown escaped, so the user can see what was there
 
 
 @pytest.mark.parametrize("char", ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"])
@@ -194,3 +198,9 @@ def test_scientific_notation_gets_a_clear_message(line: str) -> None:
         ParseError, match=re.escape("scientific notation (like 1e5) is not supported")
     ):
         parse_expression(line)
+
+
+def test_middle_dot_hint_offers_both_meanings() -> None:
+    # "·" is multiplication in some notations but a decimal point in others (2·5 = 2.5).
+    with pytest.raises(ParseError, match=re.escape("did you mean '*' or '.'?")):
+        parse_expression("2 \u00b7 5")

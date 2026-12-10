@@ -243,9 +243,9 @@ def test_unicode_line_separators_inside_entries_do_not_split_them(tmp_path: Path
     (project / "s.jsonl").write_text(raw + "\n", encoding="utf-8")
     output = tmp_path / "T.txt"
     export(project, output, home=HOME, emails=[])
-    rendered = output.read_text(encoding="utf-8")
-    assert "[unreadable log line]" not in rendered
-    assert text in rendered
+    body = output.read_text(encoding="utf-8").split("=====", 1)[1]  # after the header note
+    assert "[unreadable log line]" not in body
+    assert text in body
 
 
 def test_subagent_logs_label_the_main_agents_prompt(tmp_path: Path) -> None:
@@ -467,3 +467,19 @@ def test_malformed_session_context_is_ignored(tmp_path: Path) -> None:
     log = tmp_path / "s.jsonl"
     log.write_text("\n".join(lines) + "\n")
     assert account_emails([log]) == set()
+
+
+def test_home_path_at_the_end_of_a_sentence_is_masked() -> None:
+    assert redact("I work in /home/jane.", home=HOME, emails=[]) == "I work in [REDACTED:home]."
+
+
+def test_dashed_home_form_matches_claude_folder_naming() -> None:
+    # Claude Code replaces every non-alphanumeric character, not just "/".
+    out = redact("projects/-home-jane-doe-project", home="/home/jane.doe", emails=[])
+    assert out == "projects/[REDACTED:home]-project"
+
+
+@pytest.mark.parametrize("bad", ["", "   "])
+def test_empty_email_is_rejected(tmp_path: Path, bad: str) -> None:
+    with pytest.raises(ValueError, match="empty email"):
+        export(make_project(tmp_path), tmp_path / "T.txt", home=HOME, emails=[bad])

@@ -373,7 +373,7 @@ Output layout: a header note listing exactly what was redacted and why (spec §9
 - [ ] **Step 1: Failing tests** — `redact` masks the home path (`[REDACTED:home]`), each email (`[REDACTED:email]`), and token shapes `ghp_…`, `github_pat_…`, `sk-ant-…`, `AKIA[0-9A-Z]{16}` (`[REDACTED:secret]`), and leaves normal text unchanged; `render_session` over the fixture yields the expected labels in order, the meta line as `[context]`, and `[unreadable log line]` for a bad line; `export` on a `tmp_path` project with two sessions and one subagent file orders sessions by timestamp, ends with the appendix, starts with the redaction note, and contains no fixture email or home path.
 - [ ] **Step 2:** Run `pytest tests/tools -v --no-cov` → FAIL.
 - [ ] **Step 3:** Implement per the rules above; redaction is applied once to the fully rendered text.
-- [ ] **Step 4:** `pytest tests/tools -v --no-cov` → PASS; `mypy` clean. Run it for real into `dist/TRANSCRIPT.txt`, then `grep -c "<user email>\|/home/ido" dist/TRANSCRIPT.txt` → `0`, and skim the start and end for readability.
+- [ ] **Step 4:** `pytest tests/tools -v --no-cov` → PASS; `mypy` clean. Run it for real into `dist/TRANSCRIPT.txt`, then `grep -c "<user email>\|$HOME" dist/TRANSCRIPT.txt` → `0`, and skim the start and end for readability.
 - [ ] **Step 5:** Commit `#4 add transcript exporter`.
 
 ---

@@ -58,14 +58,21 @@ Nothing is reworded, reordered or removed, except:
   {result_chars} characters); injected context such as skill instructions and system
   reminders is cut to {context_chars} characters; empty thinking placeholders are omitted;
   images are shown as [image omitted].
+- Left out: Claude Code's internal bookkeeping entries (file-change notices, hook output,
+  session metadata). The author's answers to a question appear as USER (answer) instead
+  of the raw tool result. A log line that isn't valid JSON appears as [unreadable log line].
+- Other markers: [context] injected context, [background task] a task notice, SUBAGENT /
+  SESSION MESSAGE a message delivered from another agent while the main agent worked.
 """
 
 
 def redact(text: str, *, home: str, emails: Sequence[str]) -> str:
     """Mask the home directory path (also in Claude's dashed form), emails and secrets."""
-    for form in (home, home.replace("/", "-")):
-        # Only as a whole path component: "/home/jane" must not mask "/home/janet".
-        text = re.sub(re.escape(form) + r"(?![A-Za-z0-9_.])", "[REDACTED:home]", text)
+    # The path itself, and Claude Code's log-folder form of it (every character that isn't
+    # a letter or digit becomes "-").
+    for form in (home, re.sub(r"[^A-Za-z0-9]", "-", home)):
+        # Not inside a longer name: "/home/jane" must not mask "/home/janet".
+        text = re.sub(re.escape(form) + r"(?![A-Za-z0-9_])", "[REDACTED:home]", text)
     for email in emails:
         text = re.sub(re.escape(email), "[REDACTED:email]", text, flags=re.IGNORECASE)
     for pattern in _SECRET_PATTERNS:
@@ -307,6 +314,9 @@ def export(project_dir: Path, output: Path, *, home: str, emails: Sequence[str])
     sessions = _by_start_time(project_dir.glob("*.jsonl"))
     if not sessions:
         raise FileNotFoundError(f"no session logs (*.jsonl) in {project_dir}")
+    if any(not email.strip() for email in emails):
+        # An empty pattern would match between every character and wreck the transcript.
+        raise ValueError("empty email address given to mask")
     emails = sorted({*emails, *account_emails(project_dir.glob("**/*.jsonl"))})
 
     parts = [

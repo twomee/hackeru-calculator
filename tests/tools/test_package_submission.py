@@ -232,3 +232,33 @@ def test_size_limit_is_five_million_bytes(repo: Path, project_dir: Path, pdf: Pa
     result = package(repo, *default_args(pdf, project_dir))
     assert result.returncode != 0
     assert "larger than 5 MB" in result.stderr
+
+
+def test_relative_paths_work_from_a_subdirectory(repo: Path, project_dir: Path, pdf: Path) -> None:
+    tools = repo / "tools"
+    result = package(
+        repo,
+        "--questionnaire",
+        os.path.relpath(pdf, tools),
+        "--email",
+        "a@b.c",
+        "--project-dir",
+        os.path.relpath(project_dir, tools),
+        cwd=tools,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_empty_email_is_a_usage_error(repo: Path, project_dir: Path, pdf: Path) -> None:
+    result = package(
+        repo, "--questionnaire", str(pdf), "--email", "", "--project-dir", str(project_dir)
+    )
+    assert result.returncode != 0
+    assert "usage:" in result.stderr
+
+
+def test_email_without_a_value_is_a_usage_error(repo: Path, pdf: Path) -> None:
+    result = package(repo, "--questionnaire", str(pdf), "--email")
+    assert result.returncode != 0
+    assert "usage:" in result.stderr
+    assert "unbound variable" not in result.stderr

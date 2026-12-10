@@ -42,7 +42,11 @@ project_dir="${HOME}/.claude/projects/$(printf '%s' "$repo_root" | sed 's/[^A-Za
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --questionnaire) questionnaire="${2:-}"; shift 2 || usage ;;
-    --email) emails+=(--email "${2:-}"); shift 2 || usage ;;
+    --email)
+      [[ -n "${2:-}" && -n "${2// /}" ]] || usage # an empty address would mask everything
+      emails+=(--email "$2")
+      shift 2
+      ;;
     --project-dir) project_dir="${2:-}"; shift 2 || usage ;;
     *) usage ;;
   esac

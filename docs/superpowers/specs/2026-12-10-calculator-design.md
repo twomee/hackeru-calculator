@@ -105,7 +105,9 @@ tests/
 ```
 CalculatorError
 ├── ParseError              # malformed input, unknown operator, invalid number
-└── DivisionByZeroError
+├── DivisionByZeroError
+├── InvalidNumberError      # NaN / Infinity / out-of-range number (PR #7 review)
+└── ResultOutOfRangeError   # result too large or too small for the range (PR #7 review)
 ```
 The CLI catches `CalculatorError` only. Anything else is a real bug and is allowed to surface
 (we don't silently swallow unexpected failures).
@@ -129,8 +131,18 @@ Ctrl-C ends the session cleanly too (no traceback). `help` prints usage.
 **Output formatting:**
 - Integral results print without decimals: `2 + 3` → `5`, `2.5 * 2` → `5`.
 - Non-integral results print in plain notation with trailing zeros stripped: `10 / 4` → `2.5`.
-- Repeating decimals are rounded to a fixed precision (decimal context precision: 28
-  significant digits, Python's default): `1 / 3` → `0.3333333333333333333333333333`.
+- `+`, `-` and `*` are exact, with every digit kept however long the result is:
+  `9999999999999999999999999999 * 9` → `89999999999999999999999999991`. *(Clarified after PR #7
+  review: a fixed 28-digit precision for every operation silently changed digits.)*
+- Division is exact whenever the quotient has a finite decimal form
+  (`123456789012345678901234567891 / 2` → `61728394506172839450617283945.5`). Only repeating
+  decimals are rounded, to 28 significant digits (Python's default precision):
+  `1 / 3` → `0.3333333333333333333333333333`. *(PR #7 review.)*
+- The calculator's range is `1E-999999` to `1E+999999` (Python's default exponent limits).
+  Only significant digits count: trailing zeros are ignored and zero is always in range.
+  Operands outside it are rejected. A result above it raises "result is too large" instead of
+  becoming `Infinity`. A result with digits below `1E-999999` is rounded (half-even) to that
+  last digit, and a non-zero result that rounds to `0` raises "result is too small".
 - No scientific notation in output for results within normal range.
 - `-0` is normalized to `0`.
 

@@ -146,7 +146,7 @@ def test_operator_symbols():
 ```
 
 - [ ] **Step 2:** `pytest tests/unit/test_core.py -v` → FAIL (import error).
-- [ ] **Step 3:** Implement. All arithmetic goes through a module-level `_CONTEXT = decimal.Context(prec=28)` (`_CONTEXT.add(...)`, etc.) so results never depend on the caller's global context. `divide` checks `right == 0` and raises `DivisionByZeroError("division by zero")` before dividing. `calculate` dispatches through a `dict[Operator, Callable[[Decimal, Decimal], Decimal]]`.
+- [ ] **Step 3:** Implement. *(Updated after PR #7 reviews.)* Decimal plumbing lives in the private `calculator/_decimal.py`: fresh, fully pinned contexts (`decimal_context(precision=MAX_PREC)`; `range_rounding_context(p)` whose Etiny is 1E-999999), `valid_operands` (finite and in range by significant digits, else `InvalidNumberError`; returns operands without trailing zeros), `fit_to_range` (rounds digits below 1E-999999 once; rounds-to-zero → "too small"), `guard_range` (Overflow → `ResultOutOfRangeError`). `+ - *` are exact; `/` is exact when the quotient terminates (28-digit fast path, then a bounded-precision check), else rounded to `DIVISION_PRECISION = 28`. `divide` validates operands before its zero check. `calculate` dispatches through a dict.
 - [ ] **Step 4:** `pytest tests/unit/test_core.py -v` → PASS; `mypy` and `ruff check` clean.
 - [ ] **Step 5:** Commit `#2 add arithmetic core with exact decimal operations`.
 

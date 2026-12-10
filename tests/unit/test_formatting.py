@@ -3,7 +3,7 @@ from decimal import Decimal, localcontext
 import pytest
 
 from calculator.core import Operator, calculate
-from calculator.errors import InvalidOperandError
+from calculator.errors import InvalidOperandError, ResultOutOfRangeError
 from calculator.formatting import format_result
 
 
@@ -28,10 +28,7 @@ def test_format_result(value: str, expected: str) -> None:
 
 def test_large_result_never_uses_scientific_notation() -> None:
     big = calculate(Operator.MULTIPLY, Decimal("9" * 28), Decimal("9"))
-    out = format_result(big)
-    assert "E" not in out
-    assert "e" not in out
-    assert out.isdigit()
+    assert format_result(big) == "8" + "9" * 27 + "1"  # exact, plain notation
 
 
 def test_tiny_result_never_uses_scientific_notation() -> None:
@@ -50,3 +47,12 @@ def test_formatting_ignores_global_decimal_context() -> None:
 def test_format_rejects_non_finite_values(bad: str) -> None:
     with pytest.raises(InvalidOperandError, match="result must be a finite number"):
         format_result(Decimal(bad))
+
+
+def test_format_keeps_every_digit_of_long_results() -> None:
+    assert format_result(Decimal("1" * 40 + ".5")) == "1" * 40 + ".5"
+
+
+def test_format_reports_out_of_range_value_as_calculator_error() -> None:
+    with pytest.raises(ResultOutOfRangeError):
+        format_result(Decimal("1E+1000000"))

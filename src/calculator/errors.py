@@ -21,5 +21,5 @@ class InvalidOperandError(CalculatorError):
     """An operand is not a finite number (NaN or Infinity)."""
 
 
-class ResultTooLargeError(CalculatorError):
-    """The result exceeds the range ``Decimal`` can represent."""
+class ResultOutOfRangeError(CalculatorError):
+    """The result is too large or too small (non-zero) for the calculator's exponent range."""

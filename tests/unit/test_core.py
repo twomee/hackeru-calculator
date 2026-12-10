@@ -9,7 +9,7 @@ from calculator.errors import (
     DivisionByZeroError,
     InvalidOperandError,
     ParseError,
-    ResultTooLargeError,
+    ResultOutOfRangeError,
 )
 
 
@@ -61,7 +61,7 @@ def test_errors_share_base_class() -> None:
     assert issubclass(ParseError, CalculatorError)
     assert issubclass(DivisionByZeroError, CalculatorError)
     assert issubclass(InvalidOperandError, CalculatorError)
-    assert issubclass(ResultTooLargeError, CalculatorError)
+    assert issubclass(ResultOutOfRangeError, CalculatorError)
 
 
 def test_operator_symbols() -> None:
@@ -84,15 +84,15 @@ def test_non_finite_operands_are_rejected(op: Operator, bad: str) -> None:
 
 
 def test_overflow_raises_calculator_error() -> None:
-    with pytest.raises(ResultTooLargeError, match="result is too large"):
+    with pytest.raises(ResultOutOfRangeError, match="result is too large"):
         calculate(Operator.MULTIPLY, Decimal("9E+999999"), Decimal(10))
 
 
 def test_each_operation_gets_its_own_context(monkeypatch: pytest.MonkeyPatch) -> None:
     used: list[Context] = []
 
-    def recording_context() -> Context:
-        ctx = decimal_context()
+    def recording_context(*args: int) -> Context:
+        ctx = decimal_context(*args)
         used.append(ctx)
         return ctx
 
@@ -107,7 +107,7 @@ def test_overflow_detection_ignores_global_default_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(DefaultContext.traps, Overflow, False)
-    with pytest.raises(ResultTooLargeError):
+    with pytest.raises(ResultOutOfRangeError):
         calculate(Operator.MULTIPLY, Decimal("9E+999999"), Decimal(10))
 
 
@@ -120,3 +120,28 @@ def test_exponent_limits_ignore_global_default_context(monkeypatch: pytest.Monke
 def test_non_finite_operand_wins_over_division_by_zero(bad: str) -> None:
     with pytest.raises(InvalidOperandError):
         divide(Decimal(bad), Decimal(0))
+
+
+@pytest.mark.parametrize(
+    ("op", "a", "b", "expected"),
+    [
+        (Operator.MULTIPLY, "9" * 28, "9", "8" + "9" * 27 + "1"),
+        (Operator.ADD, "123456789012345678901234567890", "1", "123456789012345678901234567891"),
+        (Operator.ADD, "1" + "0" * 29, "1", "1" + "0" * 28 + "1"),
+        (Operator.SUBTRACT, "1" + "0" * 40, "0.000001", "9" * 40 + ".999999"),
+    ],
+)
+def test_add_subtract_multiply_are_exact_beyond_28_digits(
+    op: Operator, a: str, b: str, expected: str
+) -> None:
+    assert calculate(op, Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+def test_multiply_two_1000_digit_numbers_exactly() -> None:
+    a, b = int("7" * 1000), int("3" * 999 + "1")
+    assert calculate(Operator.MULTIPLY, Decimal(a), Decimal(b)) == Decimal(a * b)
+
+
+def test_underflow_raises_calculator_error() -> None:
+    with pytest.raises(ResultOutOfRangeError, match="result is too small"):
+        calculate(Operator.DIVIDE, Decimal("1E-999999"), Decimal("1E+999999"))

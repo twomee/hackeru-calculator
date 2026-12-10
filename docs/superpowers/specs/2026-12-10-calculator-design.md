@@ -107,7 +107,7 @@ CalculatorError
 ├── ParseError              # malformed input, unknown operator, invalid number
 ├── DivisionByZeroError
 ├── InvalidOperandError     # NaN / Infinity passed to the core directly (added after PR 2 review)
-└── ResultTooLargeError     # Decimal overflow (added after PR 2 review)
+└── ResultOutOfRangeError     # Decimal overflow (added after PR 2 review)
 ```
 The CLI catches `CalculatorError` only. Anything else is a real bug and is allowed to surface
 (we don't silently swallow unexpected failures).
@@ -131,8 +131,13 @@ Ctrl-C ends the session cleanly too (no traceback). `help` prints usage.
 **Output formatting:**
 - Integral results print without decimals: `2 + 3` → `5`, `2.5 * 2` → `5`.
 - Non-integral results print in plain notation with trailing zeros stripped: `10 / 4` → `2.5`.
-- Repeating decimals are rounded to a fixed precision (decimal context precision: 28
-  significant digits, Python's default): `1 / 3` → `0.3333333333333333333333333333`.
+- `+`, `-` and `*` are exact, with every digit kept however long the result is:
+  `9999999999999999999999999999 * 9` → `89999999999999999999999999991`. *(Clarified after PR #7
+  review: a fixed 28-digit precision for every operation silently changed digits.)*
+- Division is rounded to 28 significant digits (Python's default precision), because repeating
+  decimals have no exact form: `1 / 3` → `0.3333333333333333333333333333`.
+- Results outside the exponent range (±999999) raise an error instead of becoming
+  `Infinity` or `0`.
 - No scientific notation in output for results within normal range.
 - `-0` is normalized to `0`.
 

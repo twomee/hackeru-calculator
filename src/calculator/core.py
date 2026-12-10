@@ -1,27 +1,41 @@
 """Pure arithmetic on ``Decimal`` values. No text parsing, no I/O.
 
-Every operation runs in a fresh decimal context from ``decimal_context()``. Every field
-of that context is pinned explicitly, so results never depend on Python's global decimal
-state (neither the thread's current context nor ``decimal.DefaultContext``), and calls
-never share mutable state (context flags) with each other or with other threads.
+Precision policy:
 
-The only exceptions this module raises are ``CalculatorError`` subclasses.
+* ``+``, ``-`` and ``*`` are **exact**: they run with the maximum precision ``decimal``
+  supports, so every digit of the result is correct, however long it is.
+* ``/`` is rounded to ``DIVISION_PRECISION`` significant digits, because results like
+  ``1 / 3`` have no finite decimal representation.
+
+Every operation runs in a fresh context from ``decimal_context()``. Every field of that
+context is pinned explicitly, so results never depend on Python's global decimal state
+(neither the thread's current context nor ``decimal.DefaultContext``), and calls never
+share mutable state (context flags) with each other or with other threads.
+
+The only exceptions this module raises for ``Decimal`` input are ``CalculatorError``
+subclasses.
 """
 
 from collections.abc import Callable
 from decimal import (
+    MAX_PREC,
     ROUND_HALF_EVEN,
     Context,
     Decimal,
     DivisionByZero,
     InvalidOperation,
     Overflow,
+    Underflow,
 )
 from enum import Enum
 
-from calculator.errors import DivisionByZeroError, InvalidOperandError, ResultTooLargeError
+from calculator.errors import DivisionByZeroError, InvalidOperandError, ResultOutOfRangeError
 
-PRECISION = 28
+DIVISION_PRECISION = 28
+
+# Python's own default exponent limits, pinned so changes to DefaultContext can't leak in.
+_EMAX = 999_999
+_EMIN = -999_999
 
 
 class Operator(Enum):
@@ -33,23 +47,17 @@ class Operator(Enum):
     DIVIDE = "/"
 
 
-# Python's own defaults are Emax=999999 / Emin=-999999; pinned here so that changes to
-# decimal.DefaultContext can't leak in.
-_EMAX = 999_999
-_EMIN = -999_999
-
-
-def decimal_context() -> Context:
-    """Return a new, fully specified context for one calculation."""
+def decimal_context(precision: int = MAX_PREC) -> Context:
+    """Return a new, fully specified context. The default precision means "exact"."""
     return Context(
-        prec=PRECISION,
+        prec=precision,
         rounding=ROUND_HALF_EVEN,
         Emax=_EMAX,
         Emin=_EMIN,
         capitals=1,
         clamp=0,
         flags=[],
-        traps=[InvalidOperation, DivisionByZero, Overflow],
+        traps=[InvalidOperation, DivisionByZero, Overflow, Underflow],
     )
 
 
@@ -59,40 +67,57 @@ def require_finite(*values: Decimal, message: str = "operands must be finite num
         raise InvalidOperandError(message)
 
 
-def _apply(
-    operation: Callable[[Context, Decimal, Decimal], Decimal], left: Decimal, right: Decimal
-) -> Decimal:
-    require_finite(left, right)
+def run_in_range(operation: Callable[[], Decimal]) -> Decimal:
+    """Run a decimal computation, turning exponent overflow/underflow into a CalculatorError."""
     try:
-        return operation(decimal_context(), left, right)
+        return operation()
     except Overflow as error:
-        raise ResultTooLargeError("result is too large") from error
+        raise ResultOutOfRangeError("result is too large") from error
+    except Underflow as error:
+        raise ResultOutOfRangeError("result is too small") from error
+
+
+def _apply(
+    operation: Callable[[Context, Decimal, Decimal], Decimal],
+    left: Decimal,
+    right: Decimal,
+    *,
+    precision: int = MAX_PREC,
+    reject_zero_divisor: bool = False,
+) -> Decimal:
+    require_finite(left, right)  # first, so NaN / 0 reports the bad operand
+    if reject_zero_divisor and right == 0:
+        raise DivisionByZeroError("division by zero")
+    return run_in_range(lambda: operation(decimal_context(precision), left, right))
 
 
 def add(left: Decimal, right: Decimal) -> Decimal:
-    """Return ``left + right``."""
+    """Return ``left + right`` exactly."""
     return _apply(Context.add, left, right)
 
 
 def subtract(left: Decimal, right: Decimal) -> Decimal:
-    """Return ``left - right``."""
+    """Return ``left - right`` exactly."""
     return _apply(Context.subtract, left, right)
 
 
 def multiply(left: Decimal, right: Decimal) -> Decimal:
-    """Return ``left * right``."""
+    """Return ``left * right`` exactly."""
     return _apply(Context.multiply, left, right)
 
 
 def divide(left: Decimal, right: Decimal) -> Decimal:
-    """Return ``left / right``, rounded to ``PRECISION`` significant digits.
+    """Return ``left / right``, rounded to ``DIVISION_PRECISION`` significant digits.
 
     Raises ``DivisionByZeroError`` when ``right`` is zero (including ``-0``).
     """
-    require_finite(left, right)  # before the zero check, so NaN / 0 reports the bad operand
-    if right == 0:
-        raise DivisionByZeroError("division by zero")
-    return _apply(Context.divide, left, right)
+    return _apply(
+        Context.divide,
+        left,
+        right,
+        precision=DIVISION_PRECISION,
+        reject_zero_divisor=True,
+    )
 
 
 _OPERATIONS: dict[Operator, Callable[[Decimal, Decimal], Decimal]] = {

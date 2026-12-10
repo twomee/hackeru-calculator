@@ -145,8 +145,8 @@ Examples that must be rejected with a clear message: empty line (ignored, just r
 - Closed, unreadable or unwritable stdin/stdout ends with one `error: …` line on stderr
   and exit code 1, never a traceback.
   A closed output pipe exits quietly with 141 even if it closes right before `Bye!`; a
-  second Ctrl-C exits with 130. On a terminal, Ctrl-D mid-line starts a new line before
-  the result.
+  second Ctrl-C exits with 130. On a terminal, Ctrl-D pressed twice mid-line starts a new
+  line before the result.
 - Invisible-but-printable characters (combining marks, variation selectors, Hangul filler)
   are escaped in error messages too, so an error never shows a line that looks valid.
 - Scientific notation gets an explicit note: `2e3 + 1` → `could not parse … (scientific

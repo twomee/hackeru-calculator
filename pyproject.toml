@@ -52,3 +52,5 @@ files = ["src"]
 [tool.ruff.lint.per-file-ignores]
 # These tests feed deliberately confusable characters (Unicode minus, full-width digits).
 "tests/unit/test_parser.py" = ["RUF001"]
+# The look-alike operator table is made of confusable characters by design.
+"src/calculator/_diagnostics.py" = ["RUF001"]

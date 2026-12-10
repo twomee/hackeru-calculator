@@ -15,7 +15,13 @@ from typing import TextIO
 from calculator.core import calculate
 from calculator.errors import CalculatorError, ParseError
 from calculator.formatting import format_result
-from calculator.parser import INPUT_TOO_LONG, MAX_INPUT_LENGTH, clean_line, parse_cleaned
+from calculator.parser import (
+    INPUT_TOO_LONG,
+    MAX_INPUT_LENGTH,
+    CleanedLine,
+    clean_line,
+    parse_cleaned,
+)
 
 BANNER = "Calculator — type an expression like '2 + 3', 'help' for help, 'quit' to exit."
 HELP_TEXT = (
@@ -33,6 +39,7 @@ _QUIT_COMMANDS = frozenset({"quit", "exit"})
 # line is never held in memory at once.
 _READ_LIMIT = MAX_INPUT_LENGTH + 2
 _EXIT_BROKEN_PIPE = 141  # 128 + SIGPIPE, the shell convention for "reader went away"
+_EXIT_INTERRUPTED = 130  # 128 + SIGINT
 
 
 def _read_line(stream: TextIO) -> str | None:
@@ -50,7 +57,7 @@ def _read_line(stream: TextIO) -> str | None:
     return None
 
 
-def evaluate(text: str) -> str:
+def evaluate(text: CleanedLine) -> str:
     """Return the formatted result of one cleaned line. Raises ``CalculatorError``."""
     expression = parse_cleaned(text)
     result = calculate(expression.operator, expression.left, expression.right)
@@ -68,8 +75,8 @@ def run(input_stream: TextIO, output_stream: TextIO) -> int:
             if line == "":  # EOF (Ctrl-D, or end of piped input)
                 break
             if line is not None and not line.endswith("\n") and input_stream.isatty():
-                # Ctrl-D mid-line: the terminal shows "> 2+2" with no newline, so "4"
-                # would print as "> 2+24". Start a new line first.
+                # Ctrl-D twice mid-line ends the read without a newline: the terminal
+                # shows "> 2+2", so "4" would print as "> 2+24". Start a new line first.
                 output_stream.write("\n")
             try:
                 if line is None:
@@ -92,9 +99,6 @@ def run(input_stream: TextIO, output_stream: TextIO) -> int:
     # EOF and Ctrl-C leave the cursor after the prompt: end that line first.
     print(f"\n{GOODBYE}", file=output_stream)
     return 0
-
-
-_EXIT_INTERRUPTED = 130  # 128 + SIGINT
 
 
 def _fail(message: str) -> int:

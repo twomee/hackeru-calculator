@@ -125,7 +125,7 @@ def expression_of_length(n: int) -> str:
 @pytest.mark.parametrize("ending", ["\n", "\r\n"])
 def test_cli_accepts_exactly_the_maximum_length(ending: str) -> None:
     out = session(expression_of_length(MAX_INPUT_LENGTH) + ending + "quit\n")
-    assert "Error" not in out
+    assert f"> {'1' * (MAX_INPUT_LENGTH - 5)}2\n" in out  # 11...1 + 1 = 11...12
 
 
 def test_cli_rejects_one_character_over_the_maximum() -> None:
@@ -338,3 +338,19 @@ def test_error_line_is_not_written_to_stdout_when_stderr_is_closed() -> None:
     result = shell('echo "2 + 2" | "$PY" -m calculator <&- 2>&-')
     assert result.returncode == 1
     assert "error:" not in result.stdout
+
+
+def test_lines_are_read_in_bounded_chunks() -> None:
+    # "Never held in memory whole": every read must ask for a bounded number of characters.
+    class RecordingStream(io.StringIO):
+        sizes: list[int | None]
+
+        def readline(self, size: int | None = -1, /) -> str:
+            self.sizes.append(size)
+            return super().readline(size)
+
+    stream = RecordingStream("9" * 50_000 + "\n2 + 2\nquit\n")
+    stream.sizes = []
+    run(stream, io.StringIO())
+    assert stream.sizes
+    assert all(size is not None and 0 < size <= MAX_INPUT_LENGTH + 2 for size in stream.sizes)

@@ -81,10 +81,10 @@ def test_parse_accepts_input_at_the_length_limit() -> None:
     [
         "2\xa0+\xa03",  # non-breaking spaces (pasted from web pages / Word)
         "\xa02 + 3\xa0",
-        "​2+3",  # zero-width space
-        "2​+3",
+        "\u200b2+3",  # zero-width space
+        "2\u200b+3",
         "2\x1c+ 3",  # ASCII file separator counts as whitespace for str.isspace()
-        "2 + 3",  # em space
+        "2 +\u20033",  # em space
     ],
 )
 def test_unicode_whitespace_is_treated_as_space(line: str) -> None:

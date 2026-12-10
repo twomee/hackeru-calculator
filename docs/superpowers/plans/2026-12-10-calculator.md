@@ -146,7 +146,7 @@ def test_operator_symbols():
 ```
 
 - [ ] **Step 2:** `pytest tests/unit/test_core.py -v` → FAIL (import error).
-- [ ] **Step 3:** Implement. All arithmetic goes through a module-level `_CONTEXT = decimal.Context(prec=28)` (`_CONTEXT.add(...)`, etc.) so results never depend on the caller's global context. `divide` checks `right == 0` and raises `DivisionByZeroError("division by zero")` before dividing. `calculate` dispatches through a `dict[Operator, Callable[[Decimal, Decimal], Decimal]]`.
+- [ ] **Step 3:** Implement. *(Updated after PR #7 review.)* Each operation runs in a fresh, fully pinned context from `decimal_context()` (prec 28, ROUND_HALF_EVEN, Emax/Emin ±999999, traps InvalidOperation/DivisionByZero/Overflow) — no shared module context, no inheritance from `decimal.DefaultContext`. Non-finite operands raise `InvalidOperandError` (checked before the zero check); `decimal.Overflow` maps to `ResultTooLargeError`. `calculate` dispatches through a `dict[Operator, Callable[[Decimal, Decimal], Decimal]]`.
 - [ ] **Step 4:** `pytest tests/unit/test_core.py -v` → PASS; `mypy` and `ruff check` clean.
 - [ ] **Step 5:** Commit `#2 add arithmetic core with exact decimal operations`.
 

@@ -1,7 +1,8 @@
-from decimal import Decimal, localcontext
+from decimal import Context, Decimal, DefaultContext, Overflow, localcontext
 
 import pytest
 
+from calculator import core
 from calculator.core import Operator, calculate, decimal_context, divide
 from calculator.errors import (
     CalculatorError,
@@ -87,7 +88,35 @@ def test_overflow_raises_calculator_error() -> None:
         calculate(Operator.MULTIPLY, Decimal("9E+999999"), Decimal(10))
 
 
-def test_operations_do_not_share_context_state() -> None:
-    divide(Decimal(1), Decimal(3))  # inexact: sets Inexact/Rounded flags on the context it uses
-    assert decimal_context() is not decimal_context()
-    assert not any(decimal_context().flags.values())
+def test_each_operation_gets_its_own_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    used: list[Context] = []
+
+    def recording_context() -> Context:
+        ctx = decimal_context()
+        used.append(ctx)
+        return ctx
+
+    monkeypatch.setattr(core, "decimal_context", recording_context)
+    divide(Decimal(1), Decimal(3))  # inexact: sets Inexact/Rounded flags on its context
+    divide(Decimal(1), Decimal(3))
+    assert len(used) == 2
+    assert used[0] is not used[1]
+
+
+def test_overflow_detection_ignores_global_default_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(DefaultContext.traps, Overflow, False)
+    with pytest.raises(ResultTooLargeError):
+        calculate(Operator.MULTIPLY, Decimal("9E+999999"), Decimal(10))
+
+
+def test_exponent_limits_ignore_global_default_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DefaultContext, "Emax", 5)
+    assert calculate(Operator.MULTIPLY, Decimal(1_000_000), Decimal(1)) == Decimal(1_000_000)
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity"])
+def test_non_finite_operand_wins_over_division_by_zero(bad: str) -> None:
+    with pytest.raises(InvalidOperandError):
+        divide(Decimal(bad), Decimal(0))

@@ -1,16 +1,20 @@
 """Interactive REPL: read a line, evaluate it, print the result or a friendly error.
 
 ``run`` takes its input and output streams as parameters (dependency injection), so tests
-drive a whole session with ``io.StringIO`` instead of a real terminal.
+drive a whole session with ``io.StringIO`` instead of a real terminal. ``main`` is the
+only code that touches the real stdin/stdout, so terminal and pipe quirks (encodings,
+broken pipes) are handled there and nowhere else.
 """
 
+import io
+import os
 import sys
 from typing import TextIO
 
 from calculator.core import calculate
 from calculator.errors import CalculatorError
 from calculator.formatting import format_result
-from calculator.parser import parse_expression
+from calculator.parser import INPUT_TOO_LONG, MAX_INPUT_LENGTH, parse_expression
 
 BANNER = "Calculator — type an expression like '2 + 3', 'help' for help, 'quit' to exit."
 HELP_TEXT = (
@@ -23,6 +27,25 @@ PROMPT = "> "
 GOODBYE = "Bye!"
 
 _QUIT_COMMANDS = frozenset({"quit", "exit"})
+# Read at most this many characters per call: enough for the longest valid line plus
+# "\r\n" and one extra character to detect an over-long line, so a huge line is never
+# held in memory at once.
+_READ_LIMIT = MAX_INPUT_LENGTH + 3
+_EXIT_BROKEN_PIPE = 141  # 128 + SIGPIPE, the shell convention for "reader went away"
+
+
+def _read_line(stream: TextIO) -> tuple[str, bool]:
+    """Read one line. Returns ``(line, too_long)``; ``("", False)`` means EOF.
+
+    An over-long line is consumed in bounded chunks and reported as too long.
+    """
+    line = stream.readline(_READ_LIMIT)
+    if len(line) < _READ_LIMIT or line.endswith("\n"):
+        return line, False
+    while chunk := stream.readline(_READ_LIMIT):
+        if chunk.endswith("\n"):
+            break
+    return line, True
 
 
 def evaluate(line: str) -> str:
@@ -39,16 +62,19 @@ def run(input_stream: TextIO, output_stream: TextIO) -> int:
         while True:
             output_stream.write(PROMPT)
             output_stream.flush()
-            line = input_stream.readline()
+            line, too_long = _read_line(input_stream)
             if not line:  # EOF (Ctrl-D, or end of piped input)
                 break
-            command = line.strip()
+            if too_long:
+                print(f"Error: {INPUT_TOO_LONG}", file=output_stream)
+                continue
+            command = line.strip().lower()
             if not command:
                 continue
-            if command.lower() in _QUIT_COMMANDS:
+            if command in _QUIT_COMMANDS:
                 print(GOODBYE, file=output_stream)
                 return 0
-            if command.lower() == "help":
+            if command == "help":
                 print(HELP_TEXT, file=output_stream)
                 continue
             try:
@@ -64,4 +90,15 @@ def run(input_stream: TextIO, output_stream: TextIO) -> int:
 
 def main() -> int:
     """Entry point for ``python -m calculator`` and the ``calc`` script."""
-    return run(sys.stdin, sys.stdout)
+    # Undecodable input bytes become U+FFFD (then "could not parse"), and characters the
+    # output encoding can't show become "?", instead of a UnicodeError traceback.
+    for stream in (sys.stdin, sys.stdout):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
+    try:
+        return run(sys.stdin, sys.stdout)
+    except BrokenPipeError:
+        # The reader (e.g. `| head -1`) went away. Point stdout at devnull so the
+        # interpreter's final flush doesn't raise again, and exit quietly.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return _EXIT_BROKEN_PIPE

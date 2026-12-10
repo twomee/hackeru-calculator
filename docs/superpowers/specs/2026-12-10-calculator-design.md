@@ -125,6 +125,19 @@ Examples that must be rejected with a clear message: empty line (ignored, just r
 `abc`, `2 +`, `+ 3`, `2 $ 3`, `2 + 3 + 4`, `1e5 + 1` (scientific notation not supported),
 `nan + 1`, `inf * 2`.
 
+**Input handling** *(added after PR #8 review)*:
+- The 1000-character limit applies to the line without its line ending (`\n` or `\r\n`).
+  Longer lines are read in bounded chunks and rejected, never held in memory whole.
+- Any Unicode whitespace (e.g. a non-breaking space pasted from a web page) counts as a
+  space, and invisible format characters (zero-width space) are ignored. Digits stay
+  ASCII-only, because look-alike digits *can* change meaning.
+- Input echoed in error messages has control characters escaped (`\x1b`), so pasted
+  terminal escape sequences are shown, not executed.
+- Look-alike operators get a hint: `2 − 3` → `unknown operator '−' (use + - * /; did you
+  mean '-'?)` (also en/em dash, `×`, `÷`).
+- Invalid UTF-8 input becomes a "could not parse" error. If the output pipe closes
+  (`| head`), the program exits quietly with code 141. Neither prints a traceback.
+
 **Commands:** `quit`, `exit` (case-insensitive), and EOF (Ctrl-D) end the session cleanly.
 Ctrl-C ends the session cleanly too (no traceback). `help` prints usage.
 

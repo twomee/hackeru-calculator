@@ -1,12 +1,15 @@
 import io
+import os
 import runpy
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 import calculator
 from calculator.cli import BANNER, GOODBYE, HELP_TEXT, run
+from calculator.parser import MAX_INPUT_LENGTH
 
 
 def session(text: str) -> str:
@@ -37,13 +40,14 @@ def test_help() -> None:
     assert session("help\nquit\n") == f"{BANNER}\n> {HELP_TEXT}\n> {GOODBYE}\n"
 
 
-@pytest.mark.parametrize("cmd", ["quit", "exit", "QUIT", "  exit  ", "Help"])
-def test_commands_are_case_and_space_insensitive(cmd: str) -> None:
-    out = session(f"{cmd}\nquit\n")
-    if cmd.strip().lower() == "help":
-        assert HELP_TEXT in out
-    else:
-        assert out == f"{BANNER}\n> {GOODBYE}\n"
+@pytest.mark.parametrize("cmd", ["quit", "exit", "QUIT", "  exit  ", "Exit\xa0"])
+def test_quit_commands_are_case_and_space_insensitive(cmd: str) -> None:
+    assert session(f"{cmd}\n2 + 2\n") == f"{BANNER}\n> {GOODBYE}\n"
+
+
+@pytest.mark.parametrize("cmd", ["Help", " HELP "])
+def test_help_command_is_case_and_space_insensitive(cmd: str) -> None:
+    assert HELP_TEXT in session(f"{cmd}\nquit\n")
 
 
 def test_blank_and_whitespace_lines_reprompt() -> None:
@@ -83,6 +87,7 @@ def test_package_exports_public_api() -> None:
         "DivisionByZeroError",
         "InvalidNumberError",
         "ResultOutOfRangeError",
+        "ParsedExpression",
     ]:
         assert hasattr(calculator, name), name
 
@@ -109,3 +114,89 @@ def test_module_entry_point_uses_stdin_and_stdout(monkeypatch: pytest.MonkeyPatc
         runpy.run_module("calculator", run_name="__main__")
     assert exit_info.value.code == 0
     assert "> 0.25\n" in out.getvalue()
+
+
+def expression_of_length(n: int) -> str:
+    return "1" * (n - 4) + " + 1"
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+def test_cli_accepts_exactly_the_maximum_length(ending: str) -> None:
+    out = session(expression_of_length(MAX_INPUT_LENGTH) + ending + "quit\n")
+    assert "Error" not in out
+
+
+def test_cli_rejects_one_character_over_the_maximum() -> None:
+    out = session(expression_of_length(MAX_INPUT_LENGTH + 1) + "\nquit\n")
+    assert "> Error: input too long (max 1000 characters)\n" in out
+
+
+def test_huge_line_is_rejected_and_the_session_continues() -> None:
+    out = session("9" * 1_000_000 + "\n2 + 2\nquit\n")
+    assert out == (f"{BANNER}\n> Error: input too long (max 1000 characters)\n> 4\n> {GOODBYE}\n")
+
+
+def test_huge_line_starting_with_a_command_is_still_too_long() -> None:
+    out = session("quit" + " " * 5000 + "x\n2 + 2\nquit\n")
+    assert "> Error: input too long" in out
+    assert "> 4\n" in out
+
+
+def run_module(stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        [sys.executable, "-m", "calculator"],
+        input=stdin,
+        capture_output=True,
+        timeout=30,
+        check=False,
+        env={**os.environ, "PYTHONIOENCODING": "", "LC_ALL": "C.UTF-8"},
+    )
+
+
+def test_invalid_utf8_input_is_an_error_not_a_traceback() -> None:
+    result = run_module(b"2 + 2\n\xff\xfe + 1\n3 + 3\nquit\n")
+    assert result.returncode == 0
+    assert result.stderr == b""
+    stdout = result.stdout.decode()
+    assert "> 4\n" in stdout
+    assert "> Error: could not parse" in stdout
+    assert "> 6\n" in stdout
+
+
+def test_ascii_only_stdout_does_not_crash() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "calculator"],
+        input=b"2 + 2\nquit\n",
+        capture_output=True,
+        timeout=30,
+        check=False,
+        env={**os.environ, "PYTHONIOENCODING": "ascii"},
+    )
+    assert result.returncode == 0
+    assert result.stderr == b""
+    assert b"> 4\n" in result.stdout
+
+
+def test_broken_pipe_exits_quietly(tmp_path: Path) -> None:
+    script = tmp_path / "input.txt"
+    script.write_text("2 + 2\n" * 200_000)  # far more output than a pipe buffer holds
+    with script.open("rb") as stdin:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "calculator"],
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert process.stdout is not None and process.stderr is not None
+        process.stdout.readline()  # like `| head -1`
+        process.stdout.close()
+        stderr = process.stderr.read()
+        returncode = process.wait(timeout=30)
+    assert stderr == b""
+    assert returncode == 141  # 128 + SIGPIPE, the shell convention
+
+
+def test_huge_last_line_without_newline() -> None:
+    assert session("9" * 5000) == (
+        f"{BANNER}\n> Error: input too long (max 1000 characters)\n> \n{GOODBYE}\n"
+    )

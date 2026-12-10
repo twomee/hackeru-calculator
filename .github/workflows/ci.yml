@@ -58,3 +58,5 @@ jobs:
           python -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install dist/*.whl
           cd /tmp && /tmp/wheel-venv/bin/python -c "import calculator; print(calculator.__version__)"
+          # The console script works and computes exactly:
+          test "$(printf '0.1 + 0.2\nquit\n' | /tmp/wheel-venv/bin/calc | sed -n 2p)" = "> 0.3"

@@ -125,6 +125,35 @@ Examples that must be rejected with a clear message: empty line (ignored, just r
 `abc`, `2 +`, `+ 3`, `2 $ 3`, `2 + 3 + 4`, `1e5 + 1` (scientific notation not supported),
 `nan + 1`, `inf * 2`.
 
+**Input handling** *(added after PR #8 review)*:
+- The 1000-character limit applies to the line without its line ending (`\n` or `\r\n`).
+  Longer lines are read in bounded chunks and rejected, never held in memory whole.
+- Whitespace that is drawn blank (tabs, non-breaking and other Unicode spaces) counts as a
+  space. This is an explicit list, not Python's `isspace()`: U+1680 OGHAM SPACE MARK is
+  "whitespace" but drawn as a dash, so it is rejected (and shown escaped). A short allowlist of invisible characters that can't change meaning (zero-width
+  space/joiners, word joiner, BOM) is ignored. The list is judged by how a terminal draws
+  each character (display width 0); the soft hyphen is *not* on it, because terminals show
+  it as `-` (`5<soft hyphen>-3` looks like `5--3`). Every other invisible character
+  (invisible plus/times, bidi overrides as in "Trojan Source") is rejected and shown
+  escaped, because silently deleting it could change the answer. Digits stay ASCII-only
+  for the same reason. Commands and blank lines use exactly the same cleanup.
+- Input echoed in error messages has control characters escaped (`\x1b`), so pasted
+  terminal escape sequences are shown, not executed.
+- Look-alike operators get a hint: `2 − 3` → `unknown operator '−' (use + - * /; did you
+  mean '-'?)` (also dashes and hyphens, `×`, `x`, `÷`, `∕`, `∗`, full-width `＋－＊／`; `·` suggests `'*' or '.'`). A look-alike
+  inside a number (`−5 + 1`) adds `(did you mean '-' instead of '−'?)` to "could not parse".
+- Closed, unreadable or unwritable stdin/stdout ends with one `error: …` line on stderr
+  and exit code 1, never a traceback.
+  A closed output pipe exits quietly with 141 even if it closes right before `Bye!`; a
+  second Ctrl-C exits with 130. On a terminal, Ctrl-D pressed twice mid-line starts a new
+  line before the result.
+- Invisible-but-printable characters (combining marks, variation selectors, Hangul filler)
+  are escaped in error messages too, so an error never shows a line that looks valid.
+- Scientific notation gets an explicit note: `2e3 + 1` → `could not parse … (scientific
+  notation (like 1e5) is not supported)`.
+- Invalid UTF-8 input becomes a "could not parse" error. If the output pipe closes
+  (`| head`), the program exits quietly with code 141. Neither prints a traceback.
+
 **Commands:** `quit`, `exit` (case-insensitive), and EOF (Ctrl-D) end the session cleanly.
 Ctrl-C ends the session cleanly too (no traceback). `help` prints usage.
 

@@ -129,12 +129,18 @@ Examples that must be rejected with a clear message: empty line (ignored, just r
 - The 1000-character limit applies to the line without its line ending (`\n` or `\r\n`).
   Longer lines are read in bounded chunks and rejected, never held in memory whole.
 - Any Unicode whitespace (e.g. a non-breaking space pasted from a web page) counts as a
-  space, and invisible format characters (zero-width space) are ignored. Digits stay
-  ASCII-only, because look-alike digits *can* change meaning.
+  space. A short allowlist of invisible characters that can't change meaning (zero-width
+  space/joiners, word joiner, BOM, soft hyphen) is ignored. Every other invisible character
+  (invisible plus/times, bidi overrides as in "Trojan Source") is rejected and shown
+  escaped, because silently deleting it could change the answer. Digits stay ASCII-only
+  for the same reason. Commands and blank lines use exactly the same cleanup.
 - Input echoed in error messages has control characters escaped (`\x1b`), so pasted
   terminal escape sequences are shown, not executed.
 - Look-alike operators get a hint: `2 − 3` → `unknown operator '−' (use + - * /; did you
-  mean '-'?)` (also en/em dash, `×`, `÷`).
+  mean '-'?)` (also dashes, `×`, `x`, `÷`, `∕`, `∗`, `·`, full-width `＋－＊／`). A look-alike
+  inside a number (`−5 + 1`) adds `(did you mean '-' instead of '−'?)` to "could not parse".
+- Closed or unwritable stdin/stdout ends with one `error: …` line on stderr and exit
+  code 1, never a traceback.
 - Invalid UTF-8 input becomes a "could not parse" error. If the output pipe closes
   (`| head`), the program exits quietly with code 141. Neither prints a traceback.
 

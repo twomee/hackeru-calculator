@@ -12,9 +12,9 @@ import sys
 from typing import TextIO
 
 from calculator.core import calculate
-from calculator.errors import CalculatorError
+from calculator.errors import CalculatorError, ParseError
 from calculator.formatting import format_result
-from calculator.parser import INPUT_TOO_LONG, MAX_INPUT_LENGTH, parse_expression
+from calculator.parser import INPUT_TOO_LONG, MAX_INPUT_LENGTH, clean_line, parse_expression
 
 BANNER = "Calculator — type an expression like '2 + 3', 'help' for help, 'quit' to exit."
 HELP_TEXT = (
@@ -27,25 +27,26 @@ PROMPT = "> "
 GOODBYE = "Bye!"
 
 _QUIT_COMMANDS = frozenset({"quit", "exit"})
-# Read at most this many characters per call: enough for the longest valid line plus
-# "\r\n" and one extra character to detect an over-long line, so a huge line is never
-# held in memory at once.
-_READ_LIMIT = MAX_INPUT_LENGTH + 3
+# Read at most this many characters per call: the longest valid line plus "\r\n". A read
+# that fills the limit without ending in "\n" proves the line is too long, so a huge
+# line is never held in memory at once.
+_READ_LIMIT = MAX_INPUT_LENGTH + 2
 _EXIT_BROKEN_PIPE = 141  # 128 + SIGPIPE, the shell convention for "reader went away"
 
 
-def _read_line(stream: TextIO) -> tuple[str, bool]:
-    """Read one line. Returns ``(line, too_long)``; ``("", False)`` means EOF.
+def _read_line(stream: TextIO) -> str | None:
+    """Read one line: the text (``""`` means EOF), or ``None`` if it is too long.
 
-    An over-long line is consumed in bounded chunks and reported as too long.
+    An over-long line is consumed in bounded chunks and never returned, so a caller
+    can't accidentally use a truncated line.
     """
     line = stream.readline(_READ_LIMIT)
     if len(line) < _READ_LIMIT or line.endswith("\n"):
-        return line, False
+        return line
     while chunk := stream.readline(_READ_LIMIT):
         if chunk.endswith("\n"):
             break
-    return line, True
+    return None
 
 
 def evaluate(line: str) -> str:
@@ -62,23 +63,23 @@ def run(input_stream: TextIO, output_stream: TextIO) -> int:
         while True:
             output_stream.write(PROMPT)
             output_stream.flush()
-            line, too_long = _read_line(input_stream)
-            if not line:  # EOF (Ctrl-D, or end of piped input)
+            line = _read_line(input_stream)
+            if line == "":  # EOF (Ctrl-D, or end of piped input)
                 break
-            if too_long:
-                print(f"Error: {INPUT_TOO_LONG}", file=output_stream)
-                continue
-            command = line.strip().lower()
-            if not command:
-                continue
-            if command in _QUIT_COMMANDS:
-                print(GOODBYE, file=output_stream)
-                return 0
-            if command == "help":
-                print(HELP_TEXT, file=output_stream)
-                continue
             try:
-                print(evaluate(line), file=output_stream)
+                if line is None:
+                    raise ParseError(INPUT_TOO_LONG)
+                text = clean_line(line)  # same input rules as the parser
+                command = text.lower()
+                if not command:
+                    continue
+                if command in _QUIT_COMMANDS:
+                    print(GOODBYE, file=output_stream)
+                    return 0
+                if command == "help":
+                    print(HELP_TEXT, file=output_stream)
+                    continue
+                print(evaluate(text), file=output_stream)
             except CalculatorError as error:  # only expected, user-fixable errors
                 print(f"Error: {error}", file=output_stream)
     except KeyboardInterrupt:
@@ -88,8 +89,28 @@ def run(input_stream: TextIO, output_stream: TextIO) -> int:
     return 0
 
 
+def _fail(message: str) -> int:
+    print(f"error: {message}", file=sys.stderr)
+    return 1
+
+
+def _silence_stdout() -> None:
+    """Point stdout at devnull so the interpreter's final flush can't raise again."""
+    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def main() -> int:
-    """Entry point for ``python -m calculator`` and the ``calc`` script."""
+    """Entry point for ``python -m calculator`` and the ``calc`` script.
+
+    The only code that touches the real stdin/stdout. Environment failures (closed or
+    unwritable streams, a reader that went away) end with one line on stderr and a
+    non-zero exit code, never a traceback.
+    """
+    # A stream closed by the shell (`<&-`, `>&-`) is None in Python.
+    if sys.stdin is None:
+        return _fail("no standard input")
+    if sys.stdout is None:
+        return _fail("no standard output")
     # Undecodable input bytes become U+FFFD (then "could not parse"), and characters the
     # output encoding can't show become "?", instead of a UnicodeError traceback.
     for stream in (sys.stdin, sys.stdout):
@@ -98,7 +119,9 @@ def main() -> int:
     try:
         return run(sys.stdin, sys.stdout)
     except BrokenPipeError:
-        # The reader (e.g. `| head -1`) went away. Point stdout at devnull so the
-        # interpreter's final flush doesn't raise again, and exit quietly.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        # The reader (e.g. `| head -1`) went away: that's normal, so exit quietly.
+        _silence_stdout()
         return _EXIT_BROKEN_PIPE
+    except OSError as error:  # e.g. disk full when stdout is a file
+        _silence_stdout()
+        return _fail(f"cannot write output: {error.strerror or error}")

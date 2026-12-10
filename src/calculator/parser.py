@@ -11,14 +11,15 @@ because ``Decimal()`` alone is far more permissive than a calculator user expect
 accepts ``nan``, ``inf``, ``1e5``, ``1_000`` and non-ASCII digits such as ``٣``.
 
 Whitespace is the one place we are lenient: text pasted from web pages, Word or chat
-apps often contains non-breaking or zero-width spaces, which can't change what a number
-means. Every Unicode space counts as a space and invisible format characters are dropped.
+apps often contains non-breaking or zero-width spaces. Every Unicode space counts as a
+space, and a short allowlist of invisible characters that can't change meaning (such as
+the zero-width space) is dropped. Other invisible characters (invisible plus, bidi
+overrides) can change meaning, so they are rejected, never silently removed.
 Input echoed back in error messages has control characters escaped, so a pasted
 terminal escape sequence can't recolor or clear the user's terminal.
 """
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -33,9 +34,32 @@ _OPERATOR_LOOK_ALIKES = {
     "\u2212": "-",  # minus sign
     "\u2013": "-",  # en dash
     "\u2014": "-",  # em dash
+    "\uff0d": "-",  # full-width hyphen-minus
+    "\uff0b": "+",  # full-width plus
     "\u00d7": "*",  # multiplication sign
+    "x": "*",
+    "X": "*",
+    "\u2217": "*",  # asterisk operator
+    "\u00b7": "*",  # middle dot
+    "\uff0a": "*",  # full-width asterisk
     "\u00f7": "/",  # division sign
+    "\u2215": "/",  # division slash
+    "\uff0f": "/",  # full-width solidus
 }
+
+# Invisible characters that can't change what an expression means, so they are dropped.
+# Every other invisible "format" character (invisible plus/times, bidi overrides used in
+# "Trojan Source" attacks) is kept, so the line fails to parse and the error shows it.
+_IGNORED_INVISIBLES = frozenset(
+    {
+        "\u200b",  # zero-width space
+        "\u200c",  # zero-width non-joiner
+        "\u200d",  # zero-width joiner
+        "\u2060",  # word joiner
+        "\ufeff",  # byte-order mark / zero-width no-break space
+        "\u00ad",  # soft hyphen
+    }
+)
 
 _NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
 _EXPRESSION = re.compile(rf"(?P<left>{_NUMBER})\s*(?P<op>[+\-*/])\s*(?P<right>{_NUMBER})", re.ASCII)
@@ -52,10 +76,18 @@ class ParsedExpression:
     right: Decimal
 
 
-def _normalize(text: str) -> str:
-    """Unicode spaces → ' ', invisible format characters (e.g. zero-width space) removed."""
+def clean_line(line: str) -> str:
+    """Prepare one raw input line for matching: the single place for input text rules.
+
+    Drops the line ending (it doesn't count toward the length limit), enforces the limit,
+    turns any Unicode whitespace into a space, removes harmless invisible characters, and
+    strips the ends. Raises ``ParseError`` if the line is too long.
+    """
+    line = line.rstrip("\r\n")
+    if len(line) > MAX_INPUT_LENGTH:
+        raise ParseError(INPUT_TOO_LONG)
     return "".join(
-        " " if ch.isspace() else ch for ch in text if unicodedata.category(ch) != "Cf"
+        " " if ch.isspace() else ch for ch in line if ch not in _IGNORED_INVISIBLES
     ).strip()
 
 
@@ -72,23 +104,27 @@ def _unknown_operator_message(op: str) -> str:
     return f"unknown operator '{_for_display(op)}' (use + - * /{suggestion})"
 
 
+def _could_not_parse_message(text: str) -> str:
+    message = f"could not parse '{_for_display(text)}' — expected: <number> <op> <number>"
+    look_alike = next((ch for ch in text if ch in _OPERATOR_LOOK_ALIKES and ch not in "xX"), None)
+    if look_alike is not None:
+        hint = _OPERATOR_LOOK_ALIKES[look_alike]
+        message += f" (did you mean '{hint}' instead of '{look_alike}'?)"
+    return message
+
+
 def parse_expression(line: str) -> ParsedExpression:
     """Parse ``<number> <op> <number>``. Raises ``ParseError`` with a user-facing message.
 
-    A trailing line ending (``\\n`` or ``\\r\\n``) doesn't count toward the length limit.
+    ``line`` may be raw input: it goes through ``clean_line`` first.
     """
-    line = line.rstrip("\r\n")
-    if len(line) > MAX_INPUT_LENGTH:
-        raise ParseError(INPUT_TOO_LONG)
-    text = _normalize(line)
+    text = clean_line(line)
     match = _EXPRESSION.fullmatch(text)
     if match is None:
         unknown = _UNKNOWN_OPERATOR.fullmatch(text)
         if unknown is not None:
             raise ParseError(_unknown_operator_message(unknown["op"]))
-        raise ParseError(
-            f"could not parse '{_for_display(text)}' — expected: <number> <op> <number>"
-        )
+        raise ParseError(_could_not_parse_message(text))
     return ParsedExpression(
         left=Decimal(match["left"]),
         operator=Operator(match["op"]),

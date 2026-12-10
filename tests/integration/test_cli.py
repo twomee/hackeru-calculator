@@ -1,6 +1,7 @@
 import io
 import os
 import runpy
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -187,13 +188,75 @@ def test_broken_pipe_exits_quietly(tmp_path: Path) -> None:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        assert process.stdout is not None and process.stderr is not None
+        assert process.stdout is not None
         process.stdout.readline()  # like `| head -1`
         process.stdout.close()
-        stderr = process.stderr.read()
-        returncode = process.wait(timeout=30)
+        _, stderr = process.communicate(timeout=30)
     assert stderr == b""
-    assert returncode == 141  # 128 + SIGPIPE, the shell convention
+    assert process.returncode == 141  # 128 + SIGPIPE, the shell convention
+
+
+def shell(command: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", "-c", command],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env={**os.environ, "PY": sys.executable},
+    )
+
+
+@pytest.mark.parametrize(
+    ("redirect", "message"),
+    [("<&-", "no standard input"), (">&-", "no standard output")],
+)
+def test_closed_stdio_gives_one_line_error(redirect: str, message: str) -> None:
+    result = shell(f'echo "2 + 2" | "$PY" -m calculator {redirect}')
+    assert result.returncode == 1
+    assert result.stderr.strip() == f"error: {message}"
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_unwritable_stdout_gives_one_line_error() -> None:
+    result = shell('echo "2 + 2" | "$PY" -m calculator > /dev/full')
+    assert result.returncode == 1
+    assert result.stderr.startswith("error: cannot write output:")
+    assert len(result.stderr.strip().splitlines()) == 1
+
+
+def test_real_sigint_exits_cleanly() -> None:
+    process = subprocess.Popen(
+        [sys.executable, "-m", "calculator"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert process.stdout is not None
+    process.stdout.readline()  # the banner: the REPL is now waiting for input
+    process.send_signal(signal.SIGINT)
+    stdout, stderr = process.communicate(timeout=30)
+    assert process.returncode == 0
+    assert stderr == ""
+    assert stdout.endswith(f"{GOODBYE}\n")
+
+
+@pytest.mark.parametrize("line", ["quit" + " " * 997, " " * 1001])
+def test_cli_applies_the_same_length_limit_to_every_line(line: str) -> None:
+    out = session(line + "\n2 + 2\nquit\n")
+    assert "> Error: input too long (max 1000 characters)\n" in out
+    assert "> 4\n" in out
+
+
+@pytest.mark.parametrize("line", ["\u200b", "\u200b\xa0 "])
+def test_invisible_only_line_is_blank(line: str) -> None:
+    assert session(f"{line}\nquit\n") == f"{BANNER}\n> > {GOODBYE}\n"
+
+
+@pytest.mark.parametrize("cmd", ["quit\u200b", "\ufeffexit"])
+def test_commands_ignore_harmless_invisible_characters(cmd: str) -> None:
+    assert session(f"{cmd}\n") == f"{BANNER}\n> {GOODBYE}\n"
 
 
 def test_huge_last_line_without_newline() -> None:

@@ -5,7 +5,7 @@ import pytest
 
 from calculator.core import Operator
 from calculator.errors import ParseError
-from calculator.parser import MAX_INPUT_LENGTH, ParsedExpression, parse_expression
+from calculator.parser import MAX_INPUT_LENGTH, ParsedExpression, clean_line, parse_expression
 
 
 @pytest.mark.parametrize(
@@ -53,7 +53,7 @@ def test_parse_rejects_malformed(line: str) -> None:
 
 @pytest.mark.parametrize(
     ("line", "op"),
-    [("2 $ 3", "$"), ("2 ^ 3", "^"), ("4 % 2", "%"), ("2 x 3", "x"), ("2 ** 3", "**")],
+    [("2 $ 3", "$"), ("2 ^ 3", "^"), ("4 % 2", "%"), ("2 ** 3", "**")],
 )
 def test_parse_unknown_operator(line: str, op: str) -> None:
     with pytest.raises(ParseError, match=re.escape(f"unknown operator '{op}' (use + - * /)")):
@@ -101,7 +101,18 @@ def test_control_characters_are_escaped_in_error_messages() -> None:
 
 @pytest.mark.parametrize(
     ("line", "symbol", "hint"),
-    [("2 − 3", "−", "-"), ("2 – 3", "–", "-"), ("4 × 2", "×", "*"), ("4 ÷ 2", "÷", "/")],
+    [
+        ("2 \u2212 3", "\u2212", "-"),
+        ("2 \u2013 3", "\u2013", "-"),
+        ("4 \u00d7 2", "\u00d7", "*"),
+        ("4 \u00f7 2", "\u00f7", "/"),
+        ("2 x 3", "x", "*"),
+        ("2 X 3", "X", "*"),
+        ("2 \uff0b 3", "\uff0b", "+"),
+        ("6 \u2215 3", "\u2215", "/"),
+        ("2 \u2217 3", "\u2217", "*"),
+        ("2 \u00b7 3", "\u00b7", "*"),
+    ],
 )
 def test_look_alike_operators_get_a_hint(line: str, symbol: str, hint: str) -> None:
     expected = f"unknown operator '{symbol}' (use + - * /; did you mean '{hint}'?)"
@@ -118,3 +129,37 @@ def test_length_limit_excludes_the_line_ending(ending: str) -> None:
 def test_one_character_over_the_limit_is_rejected() -> None:
     with pytest.raises(ParseError, match="input too long"):
         parse_expression("1" * (MAX_INPUT_LENGTH - 3) + " + 1\n")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "1\u20642 * 3",  # INVISIBLE PLUS: deleting it would compute 12 * 3
+        "2\u20623",  # INVISIBLE TIMES: deleting it would read 23
+        "\u202e5 - 2",  # RIGHT-TO-LEFT OVERRIDE ("Trojan Source"): may display as 2 - 5
+        "5 - 2\u2066",  # bidi isolate
+    ],
+)
+def test_meaningful_invisible_characters_are_rejected_not_deleted(line: str) -> None:
+    with pytest.raises(ParseError) as error:
+        parse_expression(line)
+    assert "\\u20" in str(error.value)  # shown escaped, so the user can see what was there
+
+
+@pytest.mark.parametrize("char", ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad"])
+def test_harmless_invisible_characters_are_ignored(char: str) -> None:
+    assert parse_expression(f"2{char} + 3").right == Decimal(3)
+
+
+@pytest.mark.parametrize(("line", "hint"), [("\u22125 + 1", "-"), ("2 * \u22123", "-")])
+def test_look_alike_in_a_number_gets_a_hint(line: str, hint: str) -> None:
+    expected = f"(did you mean '{hint}' instead of '\u2212'?)"
+    with pytest.raises(ParseError, match=re.escape(expected)):
+        parse_expression(line)
+
+
+def test_clean_line_normalizes_and_enforces_the_limit() -> None:
+    assert clean_line("  QUIT\u200b\xa0\r\n") == "QUIT"
+    assert clean_line("\u200b\n") == ""
+    with pytest.raises(ParseError, match="input too long"):
+        clean_line("quit" + " " * MAX_INPUT_LENGTH)

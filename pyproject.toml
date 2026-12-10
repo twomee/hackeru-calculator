@@ -29,11 +29,12 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=calculator --cov-report=term-missing --cov-fail-under=90"
+pythonpath = ["."]
+addopts = "--cov=calculator --cov=tools --cov-report=term-missing --cov-fail-under=90"
 
 [tool.coverage.run]
 branch = true
-source = ["calculator"]
+source = ["calculator", "tools"]
 
 [tool.ruff]
 line-length = 100
@@ -44,4 +45,4 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "N", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src"]
+files = ["src", "tools"]

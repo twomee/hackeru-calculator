@@ -70,6 +70,7 @@ Before each group: `git switch main && git pull && git switch -c <issue#>-<slug>
 ```python
 import calculator
 
+
 def test_package_exposes_version():
     assert calculator.__version__ == "0.1.0"
 ```
@@ -96,40 +97,49 @@ def test_package_exposes_version():
 - [ ] **Step 1: Failing tests** `tests/unit/test_core.py` (parametrize where natural):
 
 ```python
-@pytest.mark.parametrize(("op", "a", "b", "expected"), [
-    (Operator.ADD, "2", "3", "5"),
-    (Operator.ADD, "0.1", "0.2", "0.3"),
-    (Operator.ADD, "-2", "-3", "-5"),
-    (Operator.SUBTRACT, "2", "5", "-3"),
-    (Operator.SUBTRACT, "-2", "-3", "1"),
-    (Operator.MULTIPLY, "2.5", "4", "10"),
-    (Operator.MULTIPLY, "-3", "0", "0"),
-    (Operator.DIVIDE, "10", "4", "2.5"),
-    (Operator.DIVIDE, "-9", "3", "-3"),
-    (Operator.DIVIDE, "0", "5", "0"),
-])
+@pytest.mark.parametrize(
+    ("op", "a", "b", "expected"),
+    [
+        (Operator.ADD, "2", "3", "5"),
+        (Operator.ADD, "0.1", "0.2", "0.3"),
+        (Operator.ADD, "-2", "-3", "-5"),
+        (Operator.SUBTRACT, "2", "5", "-3"),
+        (Operator.SUBTRACT, "-2", "-3", "1"),
+        (Operator.MULTIPLY, "2.5", "4", "10"),
+        (Operator.MULTIPLY, "-3", "0", "0"),
+        (Operator.DIVIDE, "10", "4", "2.5"),
+        (Operator.DIVIDE, "-9", "3", "-3"),
+        (Operator.DIVIDE, "0", "5", "0"),
+    ],
+)
 def test_calculate(op, a, b, expected):
     assert calculate(op, Decimal(a), Decimal(b)) == Decimal(expected)
+
 
 def test_divide_by_zero_raises():
     with pytest.raises(DivisionByZeroError, match="division by zero"):
         divide(Decimal("1"), Decimal("0"))
 
+
 def test_divide_by_negative_zero_raises():  # Decimal("-0") == 0
     with pytest.raises(DivisionByZeroError):
         divide(Decimal("1"), Decimal("-0"))
 
+
 def test_one_third_has_28_significant_digits():
     assert divide(Decimal(1), Decimal(3)) == Decimal("0." + "3" * 28)
+
 
 def test_result_ignores_global_decimal_context():
     with localcontext() as ctx:
         ctx.prec = 5
         assert divide(Decimal(1), Decimal(3)) == Decimal("0." + "3" * 28)
 
+
 def test_errors_share_base_class():
     assert issubclass(ParseError, CalculatorError)
     assert issubclass(DivisionByZeroError, CalculatorError)
+
 
 def test_operator_symbols():
     assert [o.value for o in Operator] == ["+", "-", "*", "/"]
@@ -152,16 +162,26 @@ def test_operator_symbols():
 - [ ] **Step 1: Failing tests:**
 
 ```python
-@pytest.mark.parametrize(("value", "expected"), [
-    ("5", "5"), ("5.0", "5"), ("2.50", "2.5"), ("-3", "-3"),
-    ("100", "100"), ("1E+2", "100"), ("0.001", "0.001"),
-    ("-0", "0"), ("0.000", "0"),
-    ("0." + "3" * 28, "0." + "3" * 28),
-])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("5", "5"),
+        ("5.0", "5"),
+        ("2.50", "2.5"),
+        ("-3", "-3"),
+        ("100", "100"),
+        ("1E+2", "100"),
+        ("0.001", "0.001"),
+        ("-0", "0"),
+        ("0.000", "0"),
+        ("0." + "3" * 28, "0." + "3" * 28),
+    ],
+)
 def test_format_result(value, expected):
     assert format_result(Decimal(value)) == expected
 
-def test_large_result_never_uses_scientific_notation():   # Review Focus 3
+
+def test_large_result_never_uses_scientific_notation():  # Review Focus 3
     big = calculate(Operator.MULTIPLY, Decimal("9" * 28), Decimal("9"))
     out = format_result(big)
     assert "E" not in out and "e" not in out
@@ -186,34 +206,53 @@ def test_large_result_never_uses_scientific_notation():   # Review Focus 3
 - [ ] **Step 1: Failing tests:**
 
 ```python
-@pytest.mark.parametrize(("line", "left", "op", "right"), [
-    ("2+3", "2", Operator.ADD, "3"),
-    ("2 + 3", "2", Operator.ADD, "3"),
-    ("2-3", "2", Operator.SUBTRACT, "3"),
-    ("-2 - -3", "-2", Operator.SUBTRACT, "-3"),
-    ("2.5 * 4", "2.5", Operator.MULTIPLY, "4"),
-    ("  10 / 4  ", "10", Operator.DIVIDE, "4"),
-    (".5+.5", ".5", Operator.ADD, ".5"),
-    ("+3 * 2", "3", Operator.MULTIPLY, "2"),
-    ("2\t+\t3\r\n", "2", Operator.ADD, "3"),          # Review Focus 4
-])
+@pytest.mark.parametrize(
+    ("line", "left", "op", "right"),
+    [
+        ("2+3", "2", Operator.ADD, "3"),
+        ("2 + 3", "2", Operator.ADD, "3"),
+        ("2-3", "2", Operator.SUBTRACT, "3"),
+        ("-2 - -3", "-2", Operator.SUBTRACT, "-3"),
+        ("2.5 * 4", "2.5", Operator.MULTIPLY, "4"),
+        ("  10 / 4  ", "10", Operator.DIVIDE, "4"),
+        (".5+.5", ".5", Operator.ADD, ".5"),
+        ("+3 * 2", "3", Operator.MULTIPLY, "2"),
+        ("2\t+\t3\r\n", "2", Operator.ADD, "3"),  # Review Focus 4
+    ],
+)
 def test_parse_valid(line, left, op, right):
     assert parse_expression(line) == ParsedExpression(Decimal(left), op, Decimal(right))
 
-@pytest.mark.parametrize("line", [
-    "abc", "2 +", "+ 3", "2 + 3 + 4", "1e5 + 1", "nan + 1", "inf * 2",
-    "2 3", "٣ + 1", "２ + 2",                         # Review Focus 1
-])
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "abc",
+        "2 +",
+        "+ 3",
+        "2 + 3 + 4",
+        "1e5 + 1",
+        "nan + 1",
+        "inf * 2",
+        "2 3",
+        "٣ + 1",
+        "２ + 2",  # Review Focus 1
+    ],
+)
 def test_parse_rejects_malformed(line):
     with pytest.raises(ParseError, match=r"could not parse .* — expected: <number> <op> <number>"):
         parse_expression(line)
 
-@pytest.mark.parametrize(("line", "op"), [("2 $ 3", "$"), ("2 ^ 3", "^"), ("4 % 2", "%"), ("2 x 3", "x")])
+
+@pytest.mark.parametrize(
+    ("line", "op"), [("2 $ 3", "$"), ("2 ^ 3", "^"), ("4 % 2", "%"), ("2 x 3", "x")]
+)
 def test_parse_unknown_operator(line, op):
     with pytest.raises(ParseError, match=re.escape(f"unknown operator '{op}' (use + - * /)")):
         parse_expression(line)
 
-def test_parse_rejects_too_long_input():              # Review Focus 2
+
+def test_parse_rejects_too_long_input():  # Review Focus 2
     with pytest.raises(ParseError, match=r"input too long \(max 1000 characters\)"):
         parse_expression("1" * 10_000 + " + 1")
 ```
@@ -260,38 +299,54 @@ def test_happy_path():
     out = session("0.1 + 0.2\n7 / 2\nquit\n")
     assert out == f"{BANNER}\n> 0.3\n> 3.5\n> {GOODBYE}\n"
 
+
 def test_error_then_continues():
     out = session("10 / 0\n2 $ 3\n2 + 2\nquit\n")
     assert "Error: division by zero\n" in out
     assert "Error: unknown operator '$' (use + - * /)\n" in out
     assert out.endswith("> 4\n> Bye!\n")
 
+
 def test_help():
     assert HELP_TEXT in session("help\nquit\n")
 
-@pytest.mark.parametrize("cmd", ["quit", "exit", "QUIT", "  exit  "])   # Review Focus 5
+
+@pytest.mark.parametrize("cmd", ["quit", "exit", "QUIT", "  exit  "])  # Review Focus 5
 def test_quit_variants(cmd):
     assert session(f"{cmd}\n2 + 2\n").endswith(f"> {GOODBYE}\n")
 
-def test_blank_and_whitespace_lines_reprompt():                       # Review Focus 5
+
+def test_blank_and_whitespace_lines_reprompt():  # Review Focus 5
     assert session("\n   \n2 + 2\nquit\n") == f"{BANNER}\n> > > 4\n> {GOODBYE}\n"
+
 
 def test_eof_exits_cleanly():
     assert session("2 + 2\n").endswith(f"> 4\n> \n{GOODBYE}\n")
 
-def test_windows_line_endings():                                      # Review Focus 4
+
+def test_windows_line_endings():  # Review Focus 4
     assert "> 5\n" in session("2 + 3\r\nquit\r\n")
+
 
 def test_ctrl_c_exits_cleanly():
     class Interrupting(io.StringIO):
-        def readline(self, *a): raise KeyboardInterrupt
+        def readline(self, *a):
+            raise KeyboardInterrupt
+
     out = io.StringIO()
     assert run(Interrupting(), out) == 0
     assert out.getvalue().endswith(f"> \n{GOODBYE}\n")
 
+
 def test_python_dash_m_end_to_end():
-    result = subprocess.run([sys.executable, "-m", "calculator"], input="6 * 7\nquit\n",
-                            capture_output=True, text=True, timeout=10, check=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "calculator"],
+        input="6 * 7\nquit\n",
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
     assert "> 42\n" in result.stdout and result.stderr == ""
 ```
 

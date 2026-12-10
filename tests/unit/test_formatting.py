@@ -3,7 +3,7 @@ from decimal import Decimal, localcontext
 import pytest
 
 from calculator.core import Operator, calculate
-from calculator.errors import InvalidOperandError, ResultOutOfRangeError
+from calculator.errors import InvalidNumberError, ResultOutOfRangeError
 from calculator.formatting import format_result
 
 
@@ -45,7 +45,7 @@ def test_formatting_ignores_global_decimal_context() -> None:
 
 @pytest.mark.parametrize("bad", ["NaN", "sNaN", "Infinity", "-Infinity"])
 def test_format_rejects_non_finite_values(bad: str) -> None:
-    with pytest.raises(InvalidOperandError, match="result must be a finite number"):
+    with pytest.raises(InvalidNumberError, match="result must be a finite number"):
         format_result(Decimal(bad))
 
 
@@ -61,3 +61,7 @@ def test_format_reports_out_of_range_value_as_calculator_error() -> None:
 def test_format_rejects_value_below_range() -> None:
     with pytest.raises(ResultOutOfRangeError):
         format_result(Decimal("1E-2000000"))
+
+
+def test_format_zero_with_huge_exponent() -> None:
+    assert format_result(Decimal("0E+1000000")) == "0"

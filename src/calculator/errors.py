@@ -17,7 +17,7 @@ class DivisionByZeroError(CalculatorError):
     """The right-hand operand of a division is zero."""
 
 
-class InvalidOperandError(CalculatorError):
+class InvalidNumberError(CalculatorError):
     """A value is not a valid calculator number: NaN, Infinity, or outside the range."""
 
 

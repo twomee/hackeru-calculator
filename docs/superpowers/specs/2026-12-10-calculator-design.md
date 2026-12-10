@@ -106,7 +106,7 @@ tests/
 CalculatorError
 ├── ParseError              # malformed input, unknown operator, invalid number
 ├── DivisionByZeroError
-├── InvalidOperandError     # NaN / Infinity / out-of-range value given to the core (PR #7 review)
+├── InvalidNumberError      # NaN / Infinity / out-of-range number (PR #7 review)
 └── ResultOutOfRangeError   # result too large or too small for the range (PR #7 review)
 ```
 The CLI catches `CalculatorError` only. Anything else is a real bug and is allowed to surface
@@ -139,8 +139,10 @@ Ctrl-C ends the session cleanly too (no traceback). `help` prints usage.
   decimals are rounded, to 28 significant digits (Python's default precision):
   `1 / 3` → `0.3333333333333333333333333333`. *(PR #7 review.)*
 - The calculator's range is `1E-999999` to `1E+999999` (Python's default exponent limits).
-  Operands outside it are rejected, and results outside it raise an error instead of
-  becoming `Infinity` or `0`.
+  Only significant digits count: trailing zeros are ignored and zero is always in range.
+  Operands outside it are rejected. A result above it raises "result is too large" instead of
+  becoming `Infinity`. A result with digits below `1E-999999` is rounded (half-even) to that
+  last digit, and a non-zero result that rounds to `0` raises "result is too small".
 - No scientific notation in output for results within normal range.
 - `-0` is normalized to `0`.
 

@@ -8,7 +8,7 @@ from calculator.core import Operator, calculate, divide
 from calculator.errors import (
     CalculatorError,
     DivisionByZeroError,
-    InvalidOperandError,
+    InvalidNumberError,
     ParseError,
     ResultOutOfRangeError,
 )
@@ -61,7 +61,7 @@ def test_result_ignores_global_decimal_context() -> None:
 def test_errors_share_base_class() -> None:
     assert issubclass(ParseError, CalculatorError)
     assert issubclass(DivisionByZeroError, CalculatorError)
-    assert issubclass(InvalidOperandError, CalculatorError)
+    assert issubclass(InvalidNumberError, CalculatorError)
     assert issubclass(ResultOutOfRangeError, CalculatorError)
 
 
@@ -78,9 +78,9 @@ def test_every_operator_is_implemented(op: Operator) -> None:
 @pytest.mark.parametrize("bad", ["NaN", "sNaN", "Infinity", "-Infinity"])
 @pytest.mark.parametrize("op", list(Operator))
 def test_non_finite_operands_are_rejected(op: Operator, bad: str) -> None:
-    with pytest.raises(InvalidOperandError, match="operands must be finite numbers"):
+    with pytest.raises(InvalidNumberError, match="operands must be finite numbers"):
         calculate(op, Decimal(1), Decimal(bad))
-    with pytest.raises(InvalidOperandError, match="operands must be finite numbers"):
+    with pytest.raises(InvalidNumberError, match="operands must be finite numbers"):
         calculate(op, Decimal(bad), Decimal(1))
 
 
@@ -128,7 +128,7 @@ def test_exponent_limits_ignore_global_default_context(monkeypatch: pytest.Monke
 
 @pytest.mark.parametrize("bad", ["NaN", "Infinity"])
 def test_non_finite_operand_wins_over_division_by_zero(bad: str) -> None:
-    with pytest.raises(InvalidOperandError):
+    with pytest.raises(InvalidNumberError):
         divide(Decimal(bad), Decimal(0))
 
 
@@ -170,14 +170,13 @@ def test_underflow_raises_calculator_error(op: Operator, a: str, b: str) -> None
         ("1E+999999999999", "1"),  # would need a 10^12-digit exact result
         ("1E+1000000", "1"),
         ("1", "1E-1000000"),
-        ("0E-999999999999", "1"),  # a zero can still carry a huge exponent
     ],
 )
 @pytest.mark.parametrize("op", list(Operator))
 def test_out_of_range_operands_are_rejected(op: Operator, a: str, b: str) -> None:
-    with pytest.raises(InvalidOperandError, match="operands must be within"):
+    with pytest.raises(InvalidNumberError, match="operands must be within"):
         calculate(op, Decimal(a), Decimal(b))
-    with pytest.raises(InvalidOperandError, match="operands must be within"):
+    with pytest.raises(InvalidNumberError, match="operands must be within"):
         calculate(op, Decimal(b), Decimal(a))
 
 
@@ -203,3 +202,45 @@ def test_terminating_quotients_are_exact(a: str, b: str, expected: str) -> None:
 )
 def test_non_terminating_quotients_round_to_28_digits(a: str, b: str, expected: str) -> None:
     assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+def test_zero_with_huge_exponent_is_just_zero() -> None:
+    assert calculate(Operator.ADD, Decimal("0E-999999999999"), Decimal(1)) == Decimal(1)
+    assert calculate(Operator.MULTIPLY, Decimal("0E+999999999999"), Decimal(5)) == 0
+
+
+@pytest.mark.parametrize(
+    ("op", "a", "b"),
+    [(Operator.MULTIPLY, "0E-999999", "0.1"), (Operator.DIVIDE, "0E-999999", "7E+5")],
+)
+def test_zero_result_at_range_edge_is_zero(op: Operator, a: str, b: str) -> None:
+    assert calculate(op, Decimal(a), Decimal(b)) == 0
+
+
+@pytest.mark.parametrize(
+    ("op", "a", "b", "expected"),
+    [
+        (Operator.ADD, "1.0E-999999", "0", "1E-999999"),  # trailing zero isn't a digit
+        (Operator.MULTIPLY, "5E-999999", "0.2", "1E-999999"),
+    ],
+)
+def test_range_uses_significant_digits(op: Operator, a: str, b: str, expected: str) -> None:
+    assert calculate(op, Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+@pytest.mark.parametrize(
+    ("op", "a", "b", "expected"),
+    [
+        # 3.33...E-999991 keeps the 9 digits that fit above 1E-999999
+        (Operator.DIVIDE, "1E-999990", "3", "333333333E-999999"),
+        # 1.21E-999998 rounds (half-even) to the range's last digit
+        (Operator.MULTIPLY, "1.1E-999998", "1.1", "12E-999999"),
+    ],
+)
+def test_digits_below_range_are_rounded_off(op: Operator, a: str, b: str, expected: str) -> None:
+    assert calculate(op, Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+def test_result_rounding_to_zero_is_too_small() -> None:
+    with pytest.raises(ResultOutOfRangeError, match="result is too small"):
+        calculate(Operator.MULTIPLY, Decimal("1E-999999"), Decimal("0.1"))

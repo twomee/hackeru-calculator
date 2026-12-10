@@ -20,8 +20,16 @@ from collections.abc import Callable
 from decimal import Context, Decimal, Inexact
 from enum import Enum
 
-from calculator._decimal import decimal_context, require_valid_operands, run_in_range
-from calculator.errors import DivisionByZeroError
+from calculator._decimal import (
+    TOO_SMALL,
+    decimal_context,
+    fit_to_range,
+    guard_range,
+    is_in_range,
+    range_rounding_context,
+    valid_operands,
+)
+from calculator.errors import DivisionByZeroError, ResultOutOfRangeError
 
 DIVISION_PRECISION = 28
 
@@ -38,8 +46,8 @@ class Operator(Enum):
 def _exact(
     operation: Callable[[Context, Decimal, Decimal], Decimal], left: Decimal, right: Decimal
 ) -> Decimal:
-    require_valid_operands(left, right)
-    return run_in_range(lambda: operation(decimal_context(), left, right))
+    left, right = valid_operands(left, right)
+    return guard_range(lambda: fit_to_range(operation(decimal_context(), left, right)))
 
 
 def add(left: Decimal, right: Decimal) -> Decimal:
@@ -62,19 +70,26 @@ def _significant_digits(value: Decimal) -> int:
 
 
 def _quotient(left: Decimal, right: Decimal) -> Decimal:
-    # If left / right terminates, its significant digits number at most
-    # digits(left) + log2(right), and log2(right) < 4 * digits(right). Dividing at that
-    # precision is therefore exact exactly when the quotient terminates; the Inexact flag
-    # tells us which case we're in. (Dividing at MAX_PREC instead would try to build a
-    # near-infinite expansion for 1 / 3.)
+    # Fast path: most quotients (6 / 3, 1 / 8, 1 / 3 ...) are settled at 28 digits. The
+    # range-rounding context also drops digits below 1E-999999 in the same single rounding.
+    rounding = range_rounding_context(DIVISION_PRECISION)
+    rounded = rounding.divide(left, right)
+    if not rounding.flags[Inexact]:
+        return rounded  # exact, and within range
+
+    # Is the quotient a longer terminating decimal? If left / right terminates, it has at
+    # most digits(left) + log2(right) significant digits, and log2(right) < 4 * digits(right).
+    # At that precision the division is exact exactly when the quotient terminates.
     bound = _significant_digits(left) + 4 * _significant_digits(right) + 2
-    context = decimal_context(max(bound, DIVISION_PRECISION))
-    quotient = context.divide(left, right)
-    if not context.flags[Inexact]:
+    exact = decimal_context(bound)
+    quotient = exact.divide(left, right)
+    if not exact.flags[Inexact] and is_in_range(quotient):
         return quotient
-    # Repeating decimal: divide again at the target precision, so the result is rounded
-    # once (rounding the long quotient down to 28 digits could round twice).
-    return decimal_context(DIVISION_PRECISION).divide(left, right)
+
+    # Repeating (or needs digits below the range): the 28-digit value, rounded once.
+    if not rounded:
+        raise ResultOutOfRangeError(TOO_SMALL)
+    return rounded
 
 
 def divide(left: Decimal, right: Decimal) -> Decimal:
@@ -82,10 +97,10 @@ def divide(left: Decimal, right: Decimal) -> Decimal:
 
     Raises ``DivisionByZeroError`` when ``right`` is zero (including ``-0``).
     """
-    require_valid_operands(left, right)  # first, so NaN / 0 reports the bad operand
+    left, right = valid_operands(left, right)  # first, so NaN / 0 reports the bad operand
     if right == 0:
         raise DivisionByZeroError("division by zero")
-    return run_in_range(lambda: _quotient(left, right))
+    return guard_range(lambda: _quotient(left, right))
 
 
 _OPERATIONS: dict[Operator, Callable[[Decimal, Decimal], Decimal]] = {

@@ -2,8 +2,8 @@
 
 from decimal import Decimal
 
-from calculator._decimal import check_result_range, decimal_context
-from calculator.errors import InvalidOperandError
+from calculator._decimal import decimal_context, is_in_range
+from calculator.errors import InvalidNumberError, ResultOutOfRangeError
 
 
 def format_result(value: Decimal) -> str:
@@ -15,12 +15,13 @@ def format_result(value: Decimal) -> str:
     ``normalize()`` rounds to its context's precision, so it runs in the calculator's
     exact context: never the caller's global one, and never dropping digits.
 
-    Raises ``InvalidOperandError`` for NaN or Infinity and ``ResultOutOfRangeError`` for
+    Raises ``InvalidNumberError`` for NaN or Infinity and ``ResultOutOfRangeError`` for
     values outside the calculator's range (1E-999999 to 1E+999999).
     """
     if not value.is_finite():
-        raise InvalidOperandError("result must be a finite number")
-    check_result_range(value)
+        raise InvalidNumberError("result must be a finite number")
+    if not is_in_range(value):
+        raise ResultOutOfRangeError("result is outside the calculator's range")
     if value == 0:
-        return "0"  # also covers -0 and 0.000
+        return "0"  # also covers -0, 0.000 and 0E+1000000
     return format(value.normalize(decimal_context()), "f")

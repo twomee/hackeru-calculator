@@ -55,3 +55,5 @@ files = ["src", "tools"]
 "tests/unit/test_parser.py" = ["RUF001"]
 # The look-alike operator table is made of confusable characters by design.
 "src/calculator/_diagnostics.py" = ["RUF001"]
+# Feeds raw Unicode line separators, as found in real session logs.
+"tests/tools/test_export_transcript.py" = ["RUF001"]

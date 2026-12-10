@@ -196,3 +196,94 @@ def test_export_handles_session_without_timestamps(tmp_path: Path) -> None:
     output = tmp_path / "T.txt"
     export(project, output, home=HOME, emails=[])
     assert "===== Session s (started unknown start) =====" in output.read_text()
+
+
+# ---------- formats found in the real logs (review of PR #9) ----------
+
+
+def entry(**fields: object) -> str:
+    return json.dumps({"timestamp": "2026-12-10T10:00:00Z"} | fields)
+
+
+def test_peer_report_is_rendered_in_full() -> None:
+    report = "Review: " + "finding " * 100  # far longer than the context cut-off
+    line = entry(
+        type="user",
+        isMeta=True,
+        origin={"kind": "peer", "name": "general-purpose", "handbackReportText": report},
+        message={"content": "Another Claude session sent a message: <wrapper>"},
+    )
+    out = render_session([line])
+    assert f"SUBAGENT REPORT (general-purpose):\n{report}" in out
+    assert "[context]" not in out
+
+
+def test_subagent_handback_call_is_rendered_in_full() -> None:
+    report = "Final report: " + "detail " * 100
+    line = entry(
+        type="assistant",
+        message={
+            "content": [
+                {"type": "tool_use", "name": "SubagentHandback", "input": {"message": report}}
+            ]
+        },
+    )
+    assert f"SUBAGENT REPORT:\n{report}" in render_session([line])
+
+
+def test_unicode_line_separators_inside_entries_do_not_split_them(tmp_path: Path) -> None:
+    text = "first part second part\x85third\x0cfourth"
+    project = tmp_path / "p"
+    project.mkdir()
+    raw = json.dumps(  # unescaped, as Claude Code writes them
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}},
+        ensure_ascii=False,
+    )
+    assert "\u2028" in raw
+    (project / "s.jsonl").write_text(raw + "\n", encoding="utf-8")
+    output = tmp_path / "T.txt"
+    export(project, output, home=HOME, emails=[])
+    rendered = output.read_text(encoding="utf-8")
+    assert "[unreadable log line]" not in rendered
+    assert text in rendered
+
+
+def test_subagent_logs_label_the_main_agents_prompt(tmp_path: Path) -> None:
+    output = tmp_path / "T.txt"
+    export(make_project(tmp_path), output, home=HOME, emails=[EMAIL])
+    main_part, appendix = output.read_text().split("===== Appendix: subagent logs =====")
+    assert "USER:\nBuild a calculator." in main_part
+    assert "USER:" not in appendix
+    assert "MAIN AGENT -> SUBAGENT:\nBuild a calculator." in appendix
+
+
+def test_secrets_are_redacted_before_truncation() -> None:
+    secret = FAKE_SECRETS[0]
+    long_result = "x" * 190 + " " + secret  # the token straddles the 200-character cut
+    line = entry(
+        type="user", message={"content": [{"type": "tool_result", "content": long_result}]}
+    )
+    out = render_session([line], clean=lambda text: redact(text, home=HOME, emails=[]))
+    assert secret[:8] not in out  # not even a prefix of the token survives
+
+
+def test_home_path_is_only_masked_as_a_whole_path_component() -> None:
+    out = redact("/home/jane/x and /home/janet/y and -home-jane-x", home=HOME, emails=[])
+    assert out == "[REDACTED:home]/x and /home/janet/y and [REDACTED:home]-x"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        entry(type="user", timestamp="not-a-time", message={"content": "hi"}),
+        entry(type="user", message="a plain string instead of an object"),
+        entry(type="assistant", message={"content": ["a string block", 42]}),
+        entry(type="assistant", message={"content": [{"type": "tool_use", "input": "oops"}]}),
+        entry(
+            type="assistant",
+            message={"content": [{"type": "tool_use", "name": "SubagentHandback", "input": 7}]},
+        ),
+    ],
+)
+def test_malformed_entries_do_not_crash(line: str) -> None:
+    render_session([line])  # must not raise

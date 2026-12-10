@@ -18,8 +18,9 @@ Usage::
 import argparse
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,10 @@ Generated {generated} by tools/export_transcript.py from the raw Claude Code ses
 Contents: every session recorded for this project, oldest first, followed by the full
 logs of subagents (separate AI agents the main session delegated work to) as an appendix.
 
+Labels: USER is the human author. ASSISTANT is the main AI agent. MAIN AGENT -> SUBAGENT
+is a prompt the main agent wrote for a subagent. SUBAGENT REPORT is a subagent's final
+report, in full.
+
 Nothing is reworded, reordered or removed, except:
 - Masked: [REDACTED:email] (the author's email address), [REDACTED:home] (the author's
   home directory path), [REDACTED:secret] (anything shaped like an API token).
@@ -53,7 +58,8 @@ Nothing is reworded, reordered or removed, except:
 def redact(text: str, *, home: str, emails: Sequence[str]) -> str:
     """Mask the home directory path (also in Claude's dashed form), emails and secrets."""
     for form in (home, home.replace("/", "-")):
-        text = text.replace(form, "[REDACTED:home]")
+        # Only as a whole path component: "/home/jane" must not mask "/home/janet".
+        text = re.sub(re.escape(form) + r"(?![A-Za-z0-9_.])", "[REDACTED:home]", text)
     for email in emails:
         text = re.sub(re.escape(email), "[REDACTED:email]", text, flags=re.IGNORECASE)
     for pattern in _SECRET_PATTERNS:
@@ -68,9 +74,10 @@ def _one_line(text: str, limit: int) -> str:
 
 def _timestamp(entry: dict[str, Any]) -> str:
     raw = entry.get("timestamp")
-    if not isinstance(raw, str):
+    try:
+        moment = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
         return "unknown time"
-    moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
@@ -83,24 +90,46 @@ def _text_of(content: Any) -> str:
     return ""
 
 
-def _render_blocks(entry: dict[str, Any]) -> list[str]:
+def _peer_report(entry: dict[str, Any]) -> str | None:
+    """A background subagent's report, delivered to the main session as a message."""
+    origin = entry.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "peer":
+        return None
+    message = entry.get("message")
+    fallback = _text_of(message.get("content")) if isinstance(message, dict) else ""
+    report = origin.get("handbackReportText") or origin.get("body") or fallback
+    return f"SUBAGENT REPORT ({origin.get('name', 'subagent')}):\n{report}"
+
+
+def _input_of(block: dict[str, Any]) -> dict[str, Any]:
+    tool_input = block.get("input")
+    return tool_input if isinstance(tool_input, dict) else {}
+
+
+def _render_blocks(entry: dict[str, Any], user_label: str) -> list[str]:
     """Render one user/assistant entry as zero or more transcript items."""
-    content = entry.get("message", {}).get("content")
-    blocks: list[dict[str, Any]] = (
-        [{"type": "text", "text": content}] if isinstance(content, str) else content or []
-    )
+    if entry["type"] == "user" and (report := _peer_report(entry)) is not None:
+        return [report]
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
     is_user = entry["type"] == "user"
     items: list[str] = []
     for block in blocks:
+        if not isinstance(block, dict):
+            continue
         kind = block.get("type")
         if kind == "text" and is_user and entry.get("isMeta"):
             items.append(f"[context] {_one_line(block.get('text', ''), CONTEXT_CHARS)}")
         elif kind == "text":
-            items.append(f"{'USER' if is_user else 'ASSISTANT'}:\n{block.get('text', '')}")
+            items.append(f"{user_label if is_user else 'ASSISTANT'}:\n{block.get('text', '')}")
         elif kind == "thinking" and block.get("thinking", "").strip():
             items.append(f"ASSISTANT (thinking):\n{block['thinking']}")
+        elif kind == "tool_use" and block.get("name") == "SubagentHandback":
+            tool_input = _input_of(block)
+            items.append(f"SUBAGENT REPORT:\n{tool_input.get('message', '')}")
         elif kind == "tool_use":
-            tool_input: dict[str, Any] = block.get("input") or {}
+            tool_input = _input_of(block)
             summary = tool_input.get("description") or _one_line(
                 json.dumps(tool_input, ensure_ascii=False), TOOL_INPUT_CHARS
             )
@@ -124,10 +153,21 @@ def _render_attachment(entry: dict[str, Any]) -> list[str]:
     return [f"SUBAGENT / SESSION MESSAGE:\n{prompt}"]
 
 
-def render_session(lines: Iterable[str]) -> str:
-    """Render the JSON lines of one session log as readable text, in log order."""
+def render_session(
+    lines: Iterable[str],
+    *,
+    user_label: str = "USER",
+    clean: Callable[[str], str] = str,
+) -> str:
+    """Render the JSON lines of one session log as readable text, in log order.
+
+    ``clean`` (e.g. redaction) is applied to each raw line *before* anything is
+    shortened, so a secret can't survive by being cut in half. ``user_label`` names
+    whoever wrote the "user" turns (the human, or the main agent in a subagent log).
+    """
     items: list[str] = []
-    for line in lines:
+    for raw_line in lines:
+        line = clean(raw_line)
         if not line.strip():
             continue
         try:
@@ -138,7 +178,7 @@ def render_session(lines: Iterable[str]) -> str:
             items.append("[unreadable log line]")
             continue
         if entry.get("type") in ("user", "assistant"):
-            rendered = _render_blocks(entry)
+            rendered = _render_blocks(entry, user_label)
         elif entry.get("type") == "attachment":
             rendered = _render_attachment(entry)
         else:
@@ -147,15 +187,20 @@ def render_session(lines: Iterable[str]) -> str:
     return "\n\n".join(items)
 
 
+def _log_lines(path: Path) -> list[str]:
+    """JSON Lines are separated by "\\n" only. (str.splitlines() would also split on
+    U+2028, U+0085 and others, which JSON allows unescaped inside strings.)"""
+    return path.read_text(encoding="utf-8").split("\n")
+
+
 def _first_timestamp(path: Path) -> str:
-    with path.open(encoding="utf-8") as log:
-        for line in log:
-            try:
-                timestamp = json.loads(line).get("timestamp")
-            except (json.JSONDecodeError, AttributeError):
-                continue
-            if isinstance(timestamp, str):
-                return timestamp
+    for line in _log_lines(path):
+        try:
+            timestamp = json.loads(line).get("timestamp")
+        except (json.JSONDecodeError, AttributeError):
+            continue
+        if isinstance(timestamp, str):
+            return timestamp
     return ""
 
 
@@ -176,16 +221,19 @@ def export(project_dir: Path, output: Path, *, home: str, emails: Sequence[str])
             context_chars=CONTEXT_CHARS,
         )
     ]
+    clean = partial(redact, home=home, emails=emails)
     for session in sessions:
         started = _first_timestamp(session) or "unknown start"
         parts.append(f"===== Session {session.stem} (started {started}) =====")
-        parts.append(render_session(session.read_text(encoding="utf-8").splitlines()))
+        parts.append(render_session(_log_lines(session), clean=clean))
 
     parts.append("===== Appendix: subagent logs =====")
     for session in sessions:
         for log in _by_start_time((project_dir / session.stem / "subagents").glob("*.jsonl")):
             parts.append(f"----- Subagent log: {log.relative_to(project_dir)} -----")
-            parts.append(render_session(log.read_text(encoding="utf-8").splitlines()))
+            parts.append(
+                render_session(_log_lines(log), user_label="MAIN AGENT -> SUBAGENT", clean=clean)
+            )
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(redact("\n\n".join(parts) + "\n", home=home, emails=emails), encoding="utf-8")

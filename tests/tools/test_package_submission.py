@@ -56,16 +56,34 @@ def pdf(tmp_path: Path) -> Path:
     return path
 
 
-def package(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def package(
+    repo: Path, *args: str, gitleaks_exit: int | None = 0, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run the script with a minimal PATH. ``gitleaks`` is a stub that records its
+    arguments and exits with ``gitleaks_exit`` (``None``: no gitleaks installed)."""
+    path = "/usr/bin:/bin"
+    if gitleaks_exit is not None:
+        bin_dir = repo.parent / "stub-bin"
+        bin_dir.mkdir(exist_ok=True)
+        stub = bin_dir / "gitleaks"
+        stub.write_text(
+            f'#!/bin/sh\necho "$@" >> "{repo.parent}/gitleaks-calls"\nexit {gitleaks_exit}\n'
+        )
+        stub.chmod(0o755)
+        path = f"{bin_dir}:{path}"
     return subprocess.run(
         ["bash", str(repo / "tools" / "package_submission.sh"), *args],
-        cwd=repo,
+        cwd=cwd or repo,
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
-        env={"PATH": "/usr/bin:/bin", "PYTHON": sys.executable, "HOME": str(repo.parent)},
+        env={"PATH": path, "PYTHON": sys.executable, "HOME": str(repo.parent)},
     )
+
+
+def default_args(pdf: Path, project_dir: Path) -> list[str]:
+    return ["--questionnaire", str(pdf), "--email", "a@b.c", "--project-dir", str(project_dir)]
 
 
 def test_builds_zip_with_history_transcript_and_questionnaire(
@@ -141,3 +159,51 @@ def test_usage_error(repo: Path) -> None:
     result = package(repo, "--bogus")
     assert result.returncode != 0
     assert "usage:" in result.stderr
+
+
+def test_transcript_is_scanned_for_secrets(repo: Path, project_dir: Path, pdf: Path) -> None:
+    result = package(repo, *default_args(pdf, project_dir))
+    assert result.returncode == 0, result.stderr
+    calls = (repo.parent / "gitleaks-calls").read_text()
+    assert "--no-git" in calls
+    assert "TRANSCRIPT.txt" in calls
+
+
+def test_secret_in_transcript_fails(repo: Path, project_dir: Path, pdf: Path) -> None:
+    result = package(repo, *default_args(pdf, project_dir), gitleaks_exit=1)
+    assert result.returncode != 0
+    assert "secrets found in dist/TRANSCRIPT.txt" in result.stderr
+    assert not (repo / "dist" / "hackeru-calculator-submission.zip").exists()
+
+
+def test_missing_tool_fails_before_doing_anything(repo: Path, project_dir: Path, pdf: Path) -> None:
+    result = package(repo, *default_args(pdf, project_dir), gitleaks_exit=None)
+    assert result.returncode != 0
+    assert "required tool not found: gitleaks" in result.stderr
+    assert not (repo / "dist").exists()
+
+
+def test_runs_from_a_subdirectory(repo: Path, project_dir: Path, pdf: Path) -> None:
+    result = package(repo, *default_args(pdf, project_dir), cwd=repo / "tools")
+    assert result.returncode == 0, result.stderr
+    assert (repo / "dist" / "hackeru-calculator-submission.zip").exists()
+
+
+def test_must_be_on_main(repo: Path, project_dir: Path, pdf: Path) -> None:
+    subprocess.run([*GIT, "checkout", "-q", "-b", "feature"], cwd=repo, check=True)
+    result = package(repo, *default_args(pdf, project_dir))
+    assert result.returncode != 0
+    assert "must be on main" in result.stderr
+
+
+def test_default_project_dir_matches_claude_naming(
+    repo: Path, project_dir: Path, pdf: Path
+) -> None:
+    # Claude Code names the log folder after the project path with every character
+    # that isn't a letter or digit replaced by "-" (pytest's tmp_path contains "_").
+    assert "_" in str(repo)
+    name = "".join(ch if ch.isascii() and ch.isalnum() else "-" for ch in str(repo))
+    logs = repo.parent / ".claude" / "projects" / name
+    shutil.copytree(project_dir, logs)
+    result = package(repo, "--questionnaire", str(pdf), "--email", "a@b.c")
+    assert result.returncode == 0, result.stderr

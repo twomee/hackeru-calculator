@@ -4,7 +4,7 @@ An interactive command-line calculator for the four basic operations, with **exa
 arithmetic**. It was built for the HackerU premium AI program assessment, and the whole
 project, from reading the brief to the final ZIP, was done with an AI coding agent
 (Claude Code). [How AI was used](#how-ai-was-used) describes that process, and
-`TRANSCRIPT.txt` (in the submission ZIP) is the unedited record of it.
+`TRANSCRIPT.txt` (in the submission ZIP) is the complete record of it.
 
 ```
 $ python -m calculator
@@ -100,6 +100,7 @@ cli.py ──► parser.py ──► core.py ◄── formatting.py
 | `formatting.py` | `Decimal` → display string (plain notation, no trailing zeros) | parsing, I/O |
 | `cli.py` | The REPL loop; `run(input, output)` takes its streams as parameters | arithmetic rules |
 | `errors.py` | `CalculatorError` → `ParseError`, `DivisionByZeroError`, `InvalidNumberError`, `ResultOutOfRangeError` | — |
+| `_diagnostics.py` (private) | Explains *why* a line didn't parse (look-alike characters such as `−` or `×`, invisible characters shown escaped) | arithmetic, I/O |
 
 Key decisions (full reasoning in [`docs/`](docs/)):
 
@@ -125,7 +126,7 @@ Implementation plan: [`docs/superpowers/plans/2026-12-10-calculator.md`](docs/su
 
 ```bash
 pytest                  # all tests + coverage report (fails under 90%)
-pytest tests/unit       # fast unit tests only
+pytest tests/unit --no-cov   # fast unit tests only (a subset can't meet the coverage gate)
 ```
 
 | Folder | What it covers |
@@ -135,7 +136,9 @@ pytest tests/unit       # fast unit tests only
 | `tests/tools/` | the transcript exporter and the packaging script |
 
 Coverage is 100% (lines and branches), including code that only runs in subprocesses. Every
-feature was written test-first (red → green), and the commit history shows that order.
+feature was written test-first (red → green). Commits contain the test and the code together,
+so the red step is visible in `TRANSCRIPT.txt` (the failing run before each fix), and the
+commit messages describe the failing case each fix reproduces.
 
 ## Tooling and CI
 
@@ -152,13 +155,20 @@ feature was written test-first (red → green), and the commit history shows tha
 
 GitHub Actions are pinned to full commit SHAs, not tags, because a tag can be moved to point
 at different code. Work was tracked in GitHub Issues (#1–#4), one branch and PR per issue,
-with the issue number in every commit message.
+with the issue number at the start of each commit message (`#3 add expression parser`).
 
 ## How AI was used
 
 **Tool:** Claude Code (desktop app), model Claude Opus 5.5. Everything was done through it:
 reading the brief, design, planning, code, tests, reviews, CI, PRs, this README and the
-packaging.
+packaging. Two things shaped how it worked:
+
+- **My standing instructions** (a `CLAUDE.md` file Claude Code loads in every session):
+  branch and PR per change, tests for everything, CI with lint/tests/build, secret and
+  vulnerability scanning, pre-commit hooks, and explaining the *why* behind decisions.
+- **Workflow skills** (the open-source Superpowers set): *brainstorming* for the design
+  conversation, *writing-plans* for the task plan, and *test-driven-development* for every
+  code change.
 
 **Workflow:** I deliberately split the work into gated steps rather than asking for "a
 calculator":
@@ -176,10 +186,11 @@ calculator":
    risky inputs (non-ASCII digits, huge input, very large results).
 5. **Test-driven implementation.** For each task: write the test, *watch it fail*, implement,
    watch it pass, commit.
-6. **Independent code review of every PR.** Each PR was reviewed by a *fresh* agent with no
-   memory of writing the code, so its feedback wasn't biased by the author's assumptions.
+6. **Independent code review.** From PR #7 on, each PR was reviewed by a *fresh* agent with
+   no memory of writing the code, so its feedback wasn't biased by the author's assumptions.
    Findings were fixed test-first, then reviewed again by another fresh agent until
-   nothing Critical or Important remained. Only then was the PR merged.
+   nothing Critical or Important remained, and only then was the PR merged. (PR #5, the
+   project scaffolding, was merged by me after CI passed, before this rule existed.)
 
 **Verifying the model's output.** I didn't trust "it works" claims: every change was backed by
 a test that was seen failing first, CI on four Python versions, and the independent
@@ -198,8 +209,8 @@ a test that checks the *shape* of an answer instead of its *value* can pass on a
 answer. Asserting exact values matters.
 
 **Where the human stayed in control.** I decided the interface, the scope and the workflow,
-including the "fresh reviewer for every PR" rule, which I introduced midway after seeing the
-first self-review. Every decision the agent made on its own was logged with its reasoning and
+including the "fresh reviewer for every PR" rule, which I introduced midway, after the
+first PR had been reviewed only by the agent that wrote it. Every decision the agent made on its own was logged with its reasoning and
 its cost if wrong, and I could see all of them.
 
 ## Submission contents
@@ -209,20 +220,23 @@ The submission is a single ZIP (≤ 5 MB) built by `tools/package_submission.sh`
 ```
 hackeru-calculator/
 ├── src/, tests/, docs/, tools/, README.md, …   the repository
-├── .git/                                       full commit history (shows the TDD order)
+├── .git/                                       full commit history
 ├── TRANSCRIPT.txt                              every prompt and every model response
 └── questionnaire.pdf                           the candidate questionnaire
 ```
 
 ```bash
 tools/package_submission.sh --questionnaire questionnaire.pdf --email you@example.com
+# needs: a clean checkout of main, and git, zip, file and gitleaks installed
 ```
 
 **The transcript** is generated by `tools/export_transcript.py` from Claude Code's own session
 logs: every session for this project, oldest first, followed by the full logs of the
-subagents as an appendix. Nothing is reworded, reordered or removed. The only changes,
-stated at the top of the file:
+subagents as an appendix. Subagent reports are included in full. Nothing is reworded,
+reordered or removed. The only changes, stated at the top of the file:
 
 - **Masked:** my email address, my home directory path, and anything shaped like an API token.
+  The packaging script also scans the finished transcript with Gitleaks and refuses to
+  build the ZIP if it finds anything.
 - **Shortened:** tool calls and tool results are cut to one line each, and long injected
   context (such as skill instructions) to its first 80 characters.

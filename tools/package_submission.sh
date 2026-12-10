@@ -6,7 +6,8 @@
 #   tools/package_submission.sh --questionnaire <file.pdf> --email <address> \
 #       [--project-dir <claude session log dir>]
 #
-# Run from the repository root, on a clean working tree (normally main).
+# Run on a clean checkout of main (from anywhere inside the repository). Needs git, zip,
+# file and gitleaks: the transcript is scanned for secrets before it is packaged.
 set -euo pipefail
 
 readonly MAX_BYTES=$((5 * 1024 * 1024))
@@ -24,10 +25,19 @@ fail() {
   exit 1
 }
 
+for tool in git zip file gitleaks; do
+  command -v "$tool" >/dev/null || fail "required tool not found: $tool"
+done
+
+# Work from the repository root, so relative paths (dist/, tools/) mean the same thing
+# wherever the script was started. Resolve the questionnaire path first.
+repo_root="$(git rev-parse --show-toplevel)" || fail "not inside a git repository"
+
 questionnaire=""
 email=""
-# Claude Code stores this project's session logs under a name derived from its path.
-project_dir="${HOME}/.claude/projects/$(pwd | tr '/' '-')"
+# Claude Code stores this project's session logs in a folder named after the project
+# path, with every character that isn't a letter or digit replaced by "-".
+project_dir="${HOME}/.claude/projects/$(printf '%s' "$repo_root" | sed 's/[^A-Za-z0-9]/-/g')"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -39,16 +49,27 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$questionnaire" && -n "$email" ]] || usage
 
+# Make relative paths given on the command line absolute before changing directory.
+[[ "$questionnaire" == /* ]] || questionnaire="$PWD/$questionnaire"
+[[ "$project_dir" == /* ]] || project_dir="$PWD/$project_dir"
+cd "$repo_root"
+
 [[ -f "$questionnaire" ]] || fail "questionnaire not found: $questionnaire"
 [[ "$(file --brief --mime-type "$questionnaire")" == "application/pdf" ]] ||
   fail "questionnaire is not a PDF: $questionnaire"
 [[ -d "$project_dir" ]] || fail "session log directory not found: $project_dir"
+[[ "$(git branch --show-current)" == "main" ]] ||
+  fail "must be on main (the submission is the merged code), not $(git branch --show-current)"
 [[ -z "$(git status --porcelain)" ]] ||
   fail "working tree has uncommitted changes; commit or stash them first"
 
 echo "Exporting transcript..."
 "$PYTHON" -m tools.export_transcript \
   --project-dir "$project_dir" --output dist/TRANSCRIPT.txt --email "$email"
+
+echo "Scanning transcript for secrets..."
+gitleaks detect --no-git --redact --no-banner --source dist/TRANSCRIPT.txt ||
+  fail "secrets found in dist/TRANSCRIPT.txt (see the gitleaks report above); not packaging"
 
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT

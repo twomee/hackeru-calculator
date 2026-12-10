@@ -21,7 +21,7 @@
 - Never commit to `main` after Task 0. One branch + GitHub issue + PR per PR group below. Branch names `<issue#>-<slug>`, commit messages start with `#<issue>`. Claude opens PRs and stops; **the user reviews and merges**.
 - Every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; every PR body ends with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 - CLI never shows a traceback for user input; only `CalculatorError` is caught.
-- Error copy (exact): `Error: division by zero`, `Error: unknown operator '<op>' (use + - * /)`, `Error: could not parse '<line>' — expected: <number> <op> <number>`, `Error: input too long (max 1000 characters)`.
+- Error copy (exact; *after the PR #8 reviews, look-alike operators also get a `; did you mean '<op>'?` hint and scientific notation an explicit note: see spec §6*): `Error: division by zero`, `Error: unknown operator '<op>' (use + - * /)`, `Error: could not parse '<line>' — expected: <number> <op> <number>`, `Error: input too long (max 1000 characters)`.
 
 ## Review Focus
 

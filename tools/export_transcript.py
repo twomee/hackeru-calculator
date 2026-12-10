@@ -35,6 +35,9 @@ _SECRET_PATTERNS = [
     re.compile(r"AKIA[0-9A-Z]{16}"),  # AWS access key IDs
 ]
 
+# Deliberately loose: it only extracts addresses from a field known to contain one.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
 _NOTE = """\
 TRANSCRIPT: HackerU calculator exam, built with Claude Code
 Generated {generated} by tools/export_transcript.py from the raw Claude Code session logs.
@@ -42,16 +45,19 @@ Generated {generated} by tools/export_transcript.py from the raw Claude Code ses
 Contents: every session recorded for this project, oldest first, followed by the full
 logs of subagents (separate AI agents the main session delegated work to) as an appendix.
 
-Labels: USER is the human author. ASSISTANT is the main AI agent. MAIN AGENT -> SUBAGENT
-is a prompt the main agent wrote for a subagent. SUBAGENT REPORT is a subagent's final
-report, in full.
+Labels: USER is the human author (USER (answer) is the author's choice in a question the
+agent asked). ASSISTANT is the main AI agent; "end-of-turn box" is the recap, question and
+buttons the app showed the author. MAIN AGENT -> SUBAGENT is a prompt the main agent wrote
+for a subagent. SUBAGENT REPORT is a subagent's final report, in full. CONTEXT SUMMARY is
+a summary Claude Code wrote itself when a conversation got too long, not the author's words.
 
 Nothing is reworded, reordered or removed, except:
-- Masked: [REDACTED:email] (the author's email address), [REDACTED:home] (the author's
+- Masked: [REDACTED:email] (the author's email addresses), [REDACTED:home] (the author's
   home directory path), [REDACTED:secret] (anything shaped like an API token).
 - Summarized: each tool call and tool result is one line (results cut to
   {result_chars} characters); injected context such as skill instructions and system
-  reminders is cut to {context_chars} characters; empty thinking placeholders are omitted.
+  reminders is cut to {context_chars} characters; empty thinking placeholders are omitted;
+  images are shown as [image omitted].
 """
 
 
@@ -81,12 +87,17 @@ def _timestamp(entry: dict[str, Any]) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def _str(value: Any) -> str:
+    """A log field as text: ``None`` (or a missing field) becomes ``""``."""
+    return "" if value is None else str(value)
+
+
 def _text_of(content: Any) -> str:
     """Text of a message/tool-result ``content``: a string or a list of blocks."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "\n".join(block.get("text", "") for block in content if isinstance(block, dict))
+        return "\n".join(_str(block.get("text")) for block in content if isinstance(block, dict))
     return ""
 
 
@@ -101,55 +112,117 @@ def _peer_report(entry: dict[str, Any]) -> str | None:
     return f"SUBAGENT REPORT ({origin.get('name', 'subagent')}):\n{report}"
 
 
+def _background_task(text: str) -> str:
+    summary = re.search(r"<summary>(.*?)</summary>", text, flags=re.DOTALL)
+    return f"[background task] {_one_line(summary.group(1) if summary else text, CONTEXT_CHARS)}"
+
+
 def _input_of(block: dict[str, Any]) -> dict[str, Any]:
     tool_input = block.get("input")
     return tool_input if isinstance(tool_input, dict) else {}
 
 
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _render_question(tool_input: dict[str, Any]) -> str:
+    """An AskUserQuestion call: every question and option, in full."""
+    lines: list[str] = []
+    for question in _dicts(tool_input.get("questions")):
+        lines.append(_str(question.get("question")))
+        lines.extend(
+            f"- {_str(option.get('label'))}: {_str(option.get('description'))}"
+            for option in _dicts(question.get("options"))
+        )
+    return "ASSISTANT (question for the user):\n" + "\n".join(lines)
+
+
+def _render_end_of_turn(tool_input: dict[str, Any]) -> str:
+    """The app's end-of-turn box: the recap, and the question and buttons the user saw."""
+    text = f"ASSISTANT (end-of-turn box):\n{_str(tool_input.get('recap'))}"
+    if tool_input.get("ask"):
+        text += f"\nQuestion: {_str(tool_input['ask'])}"
+    buttons = [_str(a.get("label") or a.get("action")) for a in _dicts(tool_input.get("actions"))]
+    if buttons:
+        text += f"\nButtons: {' | '.join(buttons)}"
+    return text
+
+
+def _render_tool_use(block: dict[str, Any]) -> str:
+    name, tool_input = _str(block.get("name")) or "?", _input_of(block)
+    if name == "SubagentHandback":
+        return f"SUBAGENT REPORT:\n{_str(tool_input.get('message'))}"
+    if name == "AskUserQuestion":
+        return _render_question(tool_input)
+    if name == "mcp__ccd_turn__wrap_up":
+        return _render_end_of_turn(tool_input)
+    summary = tool_input.get("description") or _one_line(
+        json.dumps(tool_input, ensure_ascii=False), TOOL_INPUT_CHARS
+    )
+    return f"[tool call] {name}: {summary}"
+
+
+def _answers(entry: dict[str, Any]) -> str | None:
+    """The human's answers to an AskUserQuestion call, if this entry carries them."""
+    result = entry.get("toolUseResult")
+    answers = result.get("answers") if isinstance(result, dict) else None
+    if not isinstance(answers, dict):
+        return None
+    pairs = (f"{question}\n-> {answer}" for question, answer in answers.items())
+    return "USER (answer):\n" + "\n".join(pairs)
+
+
+def _special_user_entry(entry: dict[str, Any]) -> str | None:
+    """User-role entries that were not typed by the human (or are answers to a question)."""
+    if (report := _peer_report(entry)) is not None:
+        return report
+    message = entry.get("message")
+    text = _text_of(message.get("content")) if isinstance(message, dict) else ""
+    if entry.get("isCompactSummary"):
+        return f"CONTEXT SUMMARY (auto-generated by Claude Code):\n{text}"
+    origin = entry.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") == "task-notification":
+        return _background_task(text)
+    return _answers(entry)
+
+
 def _render_blocks(entry: dict[str, Any], user_label: str) -> list[str]:
     """Render one user/assistant entry as zero or more transcript items."""
-    if entry["type"] == "user" and (report := _peer_report(entry)) is not None:
-        return [report]
+    is_user = entry["type"] == "user"
+    if is_user and (special := _special_user_entry(entry)) is not None:
+        return [special]
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None
-    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
-    is_user = entry["type"] == "user"
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else _dicts(content)
     items: list[str] = []
     for block in blocks:
-        if not isinstance(block, dict):
-            continue
         kind = block.get("type")
+        text = _str(block.get("text"))
         if kind == "text" and is_user and entry.get("isMeta"):
-            items.append(f"[context] {_one_line(block.get('text', ''), CONTEXT_CHARS)}")
+            items.append(f"[context] {_one_line(text, CONTEXT_CHARS)}")
         elif kind == "text":
-            items.append(f"{user_label if is_user else 'ASSISTANT'}:\n{block.get('text', '')}")
-        elif kind == "thinking" and block.get("thinking", "").strip():
+            items.append(f"{user_label if is_user else 'ASSISTANT'}:\n{text}")
+        elif kind == "thinking" and _str(block.get("thinking")).strip():
             items.append(f"ASSISTANT (thinking):\n{block['thinking']}")
-        elif kind == "tool_use" and block.get("name") == "SubagentHandback":
-            tool_input = _input_of(block)
-            items.append(f"SUBAGENT REPORT:\n{tool_input.get('message', '')}")
         elif kind == "tool_use":
-            tool_input = _input_of(block)
-            summary = tool_input.get("description") or _one_line(
-                json.dumps(tool_input, ensure_ascii=False), TOOL_INPUT_CHARS
-            )
-            items.append(f"[tool call] {block.get('name', '?')}: {summary}")
+            items.append(_render_tool_use(block))
         elif kind == "tool_result":
             result = _one_line(_text_of(block.get("content")), TOOL_RESULT_CHARS)
             items.append(f"[tool result] {result}")
+        elif kind in ("image", "document"):
+            items.append(f"[{kind} omitted]")
     return items
 
 
 def _render_attachment(entry: dict[str, Any]) -> list[str]:
     """Messages delivered while the model was working: subagent reports, task events."""
-    attachment = entry.get("attachment", {})
-    if attachment.get("type") != "queued_command":
+    attachment = entry.get("attachment")
+    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
         return []
-    prompt = str(attachment.get("prompt", ""))
+    prompt = _str(attachment.get("prompt"))
     if attachment.get("commandMode") == "task-notification":
-        summary = re.search(r"<summary>(.*?)</summary>", prompt, flags=re.DOTALL)
-        text = summary.group(1) if summary else prompt
-        return [f"[background task] {_one_line(text, CONTEXT_CHARS)}"]
+        return [_background_task(prompt)]
     return [f"SUBAGENT / SESSION MESSAGE:\n{prompt}"]
 
 
@@ -208,11 +281,33 @@ def _by_start_time(paths: Iterable[Path]) -> list[Path]:
     return sorted(paths, key=lambda path: (_first_timestamp(path), path.name))
 
 
+def account_emails(logs: Iterable[Path]) -> set[str]:
+    """Email addresses Claude Code injected into the sessions (``session_context``).
+
+    The account email can differ from the git email, and auto-generated summaries may
+    quote it, so it is masked along with the addresses given on the command line.
+    """
+    found: set[str] = set()
+    for log in logs:
+        for line in _log_lines(log):
+            if '"session_context"' not in line:
+                continue
+            try:
+                attachment = json.loads(line).get("attachment")
+                email = attachment["context"]["userEmail"]
+            except (json.JSONDecodeError, AttributeError, KeyError, TypeError):
+                continue
+            if isinstance(email, str):  # "<address>. Use this email address only to ..."
+                found.update(_EMAIL.findall(email))
+    return found
+
+
 def export(project_dir: Path, output: Path, *, home: str, emails: Sequence[str]) -> None:
     """Write the full, redacted transcript of every session in ``project_dir``."""
     sessions = _by_start_time(project_dir.glob("*.jsonl"))
     if not sessions:
         raise FileNotFoundError(f"no session logs (*.jsonl) in {project_dir}")
+    emails = sorted({*emails, *account_emails(project_dir.glob("**/*.jsonl"))})
 
     parts = [
         _NOTE.format(

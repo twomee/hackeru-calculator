@@ -4,19 +4,19 @@
 #
 # Usage:
 #   tools/package_submission.sh --questionnaire <file.pdf> --email <address> \
-#       [--project-dir <claude session log dir>]
+#       [--email <another address>]... [--project-dir <claude session log dir>]
 #
 # Run on a clean checkout of main (from anywhere inside the repository). Needs git, zip,
 # file and gitleaks: the transcript is scanned for secrets before it is packaged.
 set -euo pipefail
 
-readonly MAX_BYTES=$((5 * 1024 * 1024))
+readonly MAX_BYTES=5000000 # "5 MB" read strictly (5 MiB would be 5,242,880)
 readonly NAME="hackeru-calculator"
 readonly OUTPUT="dist/${NAME}-submission.zip"
 PYTHON="${PYTHON:-python3}"
 
 usage() {
-  echo "usage: $0 --questionnaire <file.pdf> --email <address> [--project-dir <dir>]" >&2
+  echo "usage: $0 --questionnaire <file.pdf> --email <address>... [--project-dir <dir>]" >&2
   exit 2
 }
 
@@ -34,7 +34,7 @@ done
 repo_root="$(git rev-parse --show-toplevel)" || fail "not inside a git repository"
 
 questionnaire=""
-email=""
+emails=() # repeatable: e.g. the git email and the Claude account email
 # Claude Code stores this project's session logs in a folder named after the project
 # path, with every character that isn't a letter or digit replaced by "-".
 project_dir="${HOME}/.claude/projects/$(printf '%s' "$repo_root" | sed 's/[^A-Za-z0-9]/-/g')"
@@ -42,12 +42,12 @@ project_dir="${HOME}/.claude/projects/$(printf '%s' "$repo_root" | sed 's/[^A-Za
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --questionnaire) questionnaire="${2:-}"; shift 2 || usage ;;
-    --email) email="${2:-}"; shift 2 || usage ;;
+    --email) emails+=(--email "${2:-}"); shift 2 || usage ;;
     --project-dir) project_dir="${2:-}"; shift 2 || usage ;;
     *) usage ;;
   esac
 done
-[[ -n "$questionnaire" && -n "$email" ]] || usage
+[[ -n "$questionnaire" && ${#emails[@]} -gt 0 ]] || usage
 
 # Make relative paths given on the command line absolute before changing directory.
 [[ "$questionnaire" == /* ]] || questionnaire="$PWD/$questionnaire"
@@ -65,7 +65,7 @@ cd "$repo_root"
 
 echo "Exporting transcript..."
 "$PYTHON" -m tools.export_transcript \
-  --project-dir "$project_dir" --output dist/TRANSCRIPT.txt --email "$email"
+  --project-dir "$project_dir" --output dist/TRANSCRIPT.txt "${emails[@]}"
 
 echo "Scanning transcript for secrets..."
 gitleaks detect --no-git --redact --no-banner --source dist/TRANSCRIPT.txt ||

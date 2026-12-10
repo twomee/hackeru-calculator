@@ -207,3 +207,28 @@ def test_default_project_dir_matches_claude_naming(
     shutil.copytree(project_dir, logs)
     result = package(repo, "--questionnaire", str(pdf), "--email", "a@b.c")
     assert result.returncode == 0, result.stderr
+
+
+def test_every_email_given_is_masked(repo: Path, project_dir: Path, pdf: Path) -> None:
+    result = package(
+        repo,
+        "--questionnaire",
+        str(pdf),
+        "--email",
+        "jane@example.org",  # first, so a "last one wins" bug can't pass this test
+        "--email",
+        "a@b.c",
+        "--project-dir",
+        str(project_dir),
+    )
+    assert result.returncode == 0, result.stderr
+    transcript = (repo / "dist" / "TRANSCRIPT.txt").read_text()
+    assert "jane@example.org" not in transcript
+
+
+def test_size_limit_is_five_million_bytes(repo: Path, project_dir: Path, pdf: Path) -> None:
+    # Over 5,000,000 bytes but under 5 MiB (5,242,880): "5 MB" read strictly must fail.
+    pdf.write_bytes(b"%PDF-1.4\n" + os.urandom(5_100_000))
+    result = package(repo, *default_args(pdf, project_dir))
+    assert result.returncode != 0
+    assert "larger than 5 MB" in result.stderr

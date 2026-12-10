@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.export_transcript import export, main, redact, render_session
+from tools.export_transcript import account_emails, export, main, redact, render_session
 
 FIXTURE = Path(__file__).parent / "fixtures" / "session.jsonl"
 HOME = "/home/jane"
@@ -283,7 +283,187 @@ def test_home_path_is_only_masked_as_a_whole_path_component() -> None:
             type="assistant",
             message={"content": [{"type": "tool_use", "name": "SubagentHandback", "input": 7}]},
         ),
+        entry(type="attachment", attachment="not an object"),
+        entry(type="assistant", message={"content": [{"type": "thinking", "thinking": None}]}),
+        entry(type="user", isMeta=True, message={"content": [{"type": "text", "text": None}]}),
+        entry(
+            type="user",
+            message={"content": [{"type": "tool_result", "content": [{"text": None}]}]},
+        ),
+        entry(
+            type="assistant",
+            message={"content": [{"type": "tool_use", "name": "AskUserQuestion", "input": {}}]},
+        ),
+        entry(
+            type="user",
+            toolUseResult={"answers": "nope"},
+            message={"content": [{"type": "tool_result", "content": "x"}]},
+        ),
     ],
 )
 def test_malformed_entries_do_not_crash(line: str) -> None:
     render_session([line])  # must not raise
+
+
+# ---------- second review round ----------
+
+
+def test_account_emails_from_session_context_are_masked(tmp_path: Path) -> None:
+    # Claude Code injects the account email (which may differ from the git email) into
+    # each session; an auto-generated summary can quote it.
+    account = "someone.else@example.net"
+    project = tmp_path / "project"
+    (project / "s1" / "subagents").mkdir(parents=True)
+    (project / "s1.jsonl").write_text(
+        entry(type="attachment", attachment={"type": "session_context", "context": {}})
+        + "\n"
+        + entry(type="user", message={"content": f"the user's email is {account}"})
+        + "\n"
+    )
+    (project / "s1" / "subagents" / "agent-a.jsonl").write_text(
+        entry(
+            type="attachment",
+            # The real field holds the address followed by a sentence about it.
+            attachment={
+                "type": "session_context",
+                "context": {"userEmail": f"{account}. Treat this email address as private."},
+            },
+        )
+        + "\n"
+    )
+    output = tmp_path / "T.txt"
+    export(project, output, home=HOME, emails=[EMAIL])
+    text = output.read_text()
+    assert account not in text
+    assert "[REDACTED:email]" in text.split("=====", 1)[1]
+
+
+def test_ask_user_question_and_answers_are_rendered_in_full() -> None:
+    question = "Where should the code live? " + "q" * 200
+    ask = entry(
+        type="assistant",
+        message={
+            "content": [
+                {
+                    "type": "tool_use",
+                    "name": "AskUserQuestion",
+                    "input": {
+                        "questions": [
+                            {
+                                "question": question,
+                                "options": [
+                                    {"label": "New public repo", "description": "d1"},
+                                    {"label": "Existing repo", "description": "d2"},
+                                ],
+                            }
+                        ]
+                    },
+                }
+            ]
+        },
+    )
+    answer = entry(
+        type="user",
+        toolUseResult={"questions": [], "answers": {question: "New public repo"}},
+        message={"content": [{"type": "tool_result", "content": "Your questions... " * 30}]},
+    )
+    out = render_session([ask, answer])
+    assert f"ASSISTANT (question for the user):\n{question}" in out
+    assert "- New public repo: d1" in out
+    assert "- Existing repo: d2" in out
+    assert f"USER (answer):\n{question}\n-> New public repo" in out
+    assert "Your questions..." not in out
+
+
+def test_end_of_turn_box_is_rendered_in_full() -> None:
+    recap = "Task done. " + "r" * 200
+    line = entry(
+        type="assistant",
+        message={
+            "content": [
+                {
+                    "type": "tool_use",
+                    "name": "mcp__ccd_turn__wrap_up",
+                    "input": {
+                        "recap": recap,
+                        "ask": "Merge it?",
+                        "actions": [{"label": "Merged, continue"}, {"action": "commit"}],
+                    },
+                }
+            ]
+        },
+    )
+    out = render_session([line])
+    assert f"ASSISTANT (end-of-turn box):\n{recap}\nQuestion: Merge it?" in out
+    assert "Buttons: Merged, continue | commit" in out
+
+
+def test_compaction_summary_is_not_labeled_as_the_user() -> None:
+    line = entry(type="user", isCompactSummary=True, message={"content": "Summary: lots"})
+    out = render_session([line])
+    assert "CONTEXT SUMMARY (auto-generated by Claude Code):\nSummary: lots" in out
+    assert "USER:" not in out
+
+
+def test_task_notification_is_not_labeled_as_the_user() -> None:
+    line = entry(
+        type="user",
+        origin={"kind": "task-notification"},
+        message={
+            "content": "<task-notification><summary>Agent finished</summary></task-notification>"
+        },
+    )
+    out = render_session([line])
+    assert "[background task] Agent finished" in out
+    assert "USER:" not in out
+
+
+def test_images_leave_a_placeholder() -> None:
+    line = entry(
+        type="user",
+        message={"content": [{"type": "image", "source": {}}, {"type": "document"}]},
+    )
+    out = render_session([line])
+    assert "[image omitted]" in out
+    assert "[document omitted]" in out
+
+
+def test_export_redacts_before_truncation(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    secret = FAKE_SECRETS[0]
+    (project / "s.jsonl").write_text(
+        entry(
+            type="user",
+            message={"content": [{"type": "tool_result", "content": "x" * 190 + " " + secret}]},
+        )
+        + "\n"
+    )
+    output = tmp_path / "T.txt"
+    export(project, output, home=HOME, emails=[])
+    assert secret[:8] not in output.read_text()
+
+
+def test_end_of_turn_box_with_only_a_recap() -> None:
+    line = entry(
+        type="assistant",
+        message={
+            "content": [
+                {"type": "tool_use", "name": "mcp__ccd_turn__wrap_up", "input": {"recap": "Done."}}
+            ]
+        },
+    )
+    out = render_session([line])
+    assert out.endswith("ASSISTANT (end-of-turn box):\nDone.")
+
+
+def test_malformed_session_context_is_ignored(tmp_path: Path) -> None:
+    lines = [
+        '{"type": "attachment", "attachment": {"type": "session_context"}}',  # no context
+        '{"type": "attachment", "attachment": {"type": "session_context", '
+        '"context": {"userEmail": 5}}}',  # not a string
+        '{"type": "session_context", broken json',
+    ]
+    log = tmp_path / "s.jsonl"
+    log.write_text("\n".join(lines) + "\n")
+    assert account_emails([log]) == set()

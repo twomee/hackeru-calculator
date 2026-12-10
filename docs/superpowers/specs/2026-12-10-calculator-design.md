@@ -106,8 +106,8 @@ tests/
 CalculatorError
 ├── ParseError              # malformed input, unknown operator, invalid number
 ├── DivisionByZeroError
-├── InvalidOperandError     # NaN / Infinity passed to the core directly (added after PR 2 review)
-└── ResultOutOfRangeError     # Decimal overflow (added after PR 2 review)
+├── InvalidOperandError     # NaN / Infinity / out-of-range value given to the core (PR #7 review)
+└── ResultOutOfRangeError   # result too large or too small for the range (PR #7 review)
 ```
 The CLI catches `CalculatorError` only. Anything else is a real bug and is allowed to surface
 (we don't silently swallow unexpected failures).
@@ -134,10 +134,13 @@ Ctrl-C ends the session cleanly too (no traceback). `help` prints usage.
 - `+`, `-` and `*` are exact, with every digit kept however long the result is:
   `9999999999999999999999999999 * 9` → `89999999999999999999999999991`. *(Clarified after PR #7
   review: a fixed 28-digit precision for every operation silently changed digits.)*
-- Division is rounded to 28 significant digits (Python's default precision), because repeating
-  decimals have no exact form: `1 / 3` → `0.3333333333333333333333333333`.
-- Results outside the exponent range (±999999) raise an error instead of becoming
-  `Infinity` or `0`.
+- Division is exact whenever the quotient has a finite decimal form
+  (`123456789012345678901234567891 / 2` → `61728394506172839450617283945.5`). Only repeating
+  decimals are rounded, to 28 significant digits (Python's default precision):
+  `1 / 3` → `0.3333333333333333333333333333`. *(PR #7 review.)*
+- The calculator's range is `1E-999999` to `1E+999999` (Python's default exponent limits).
+  Operands outside it are rejected, and results outside it raise an error instead of
+  becoming `Infinity` or `0`.
 - No scientific notation in output for results within normal range.
 - `-0` is normalized to `0`.
 

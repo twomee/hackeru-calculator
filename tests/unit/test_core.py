@@ -3,7 +3,8 @@ from decimal import Context, Decimal, DefaultContext, Overflow, localcontext
 import pytest
 
 from calculator import core
-from calculator.core import Operator, calculate, decimal_context, divide
+from calculator._decimal import decimal_context
+from calculator.core import Operator, calculate, divide
 from calculator.errors import (
     CalculatorError,
     DivisionByZeroError,
@@ -83,9 +84,18 @@ def test_non_finite_operands_are_rejected(op: Operator, bad: str) -> None:
         calculate(op, Decimal(bad), Decimal(1))
 
 
-def test_overflow_raises_calculator_error() -> None:
+@pytest.mark.parametrize(
+    ("op", "a", "b"),
+    [
+        (Operator.ADD, "9E+999999", "9E+999999"),
+        (Operator.SUBTRACT, "-9E+999999", "9E+999999"),
+        (Operator.MULTIPLY, "9E+999999", "10"),
+        (Operator.DIVIDE, "9E+999999", "0.1"),
+    ],
+)
+def test_overflow_raises_calculator_error(op: Operator, a: str, b: str) -> None:
     with pytest.raises(ResultOutOfRangeError, match="result is too large"):
-        calculate(Operator.MULTIPLY, Decimal("9E+999999"), Decimal(10))
+        calculate(op, Decimal(a), Decimal(b))
 
 
 def test_each_operation_gets_its_own_context(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,8 +109,8 @@ def test_each_operation_gets_its_own_context(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(core, "decimal_context", recording_context)
     divide(Decimal(1), Decimal(3))  # inexact: sets Inexact/Rounded flags on its context
     divide(Decimal(1), Decimal(3))
-    assert len(used) == 2
-    assert used[0] is not used[1]
+    assert len(used) >= 2
+    assert len({id(ctx) for ctx in used}) == len(used)  # never the same context twice
 
 
 def test_overflow_detection_ignores_global_default_context(
@@ -142,6 +152,54 @@ def test_multiply_two_1000_digit_numbers_exactly() -> None:
     assert calculate(Operator.MULTIPLY, Decimal(a), Decimal(b)) == Decimal(a * b)
 
 
-def test_underflow_raises_calculator_error() -> None:
+@pytest.mark.parametrize(
+    ("op", "a", "b"),
+    [
+        (Operator.MULTIPLY, "1E-999999", "1E-999999"),
+        (Operator.DIVIDE, "1E-999999", "1E+999999"),
+    ],
+)
+def test_underflow_raises_calculator_error(op: Operator, a: str, b: str) -> None:
     with pytest.raises(ResultOutOfRangeError, match="result is too small"):
-        calculate(Operator.DIVIDE, Decimal("1E-999999"), Decimal("1E+999999"))
+        calculate(op, Decimal(a), Decimal(b))
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("1E+999999999999", "1"),  # would need a 10^12-digit exact result
+        ("1E+1000000", "1"),
+        ("1", "1E-1000000"),
+        ("0E-999999999999", "1"),  # a zero can still carry a huge exponent
+    ],
+)
+@pytest.mark.parametrize("op", list(Operator))
+def test_out_of_range_operands_are_rejected(op: Operator, a: str, b: str) -> None:
+    with pytest.raises(InvalidOperandError, match="operands must be within"):
+        calculate(op, Decimal(a), Decimal(b))
+    with pytest.raises(InvalidOperandError, match="operands must be within"):
+        calculate(op, Decimal(b), Decimal(a))
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("123456789012345678901234567890", "1", "123456789012345678901234567890"),
+        ("123456789012345678901234567891", "2", "61728394506172839450617283945.5"),
+        ("1", str(2**100), f"{5**100}E-100"),  # terminates after 100 decimal places
+    ],
+)
+def test_terminating_quotients_are_exact(a: str, b: str, expected: str) -> None:
+    assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("2", "3", "0.6666666666666666666666666667"),  # rounds up at the 28th digit
+        ("1", "7", "0.1428571428571428571428571429"),
+        ("10", "3", "3.333333333333333333333333333"),  # 28 significant digits, not decimals
+    ],
+)
+def test_non_terminating_quotients_round_to_28_digits(a: str, b: str, expected: str) -> None:
+    assert divide(Decimal(a), Decimal(b)) == Decimal(expected)

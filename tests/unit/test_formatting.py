@@ -56,3 +56,8 @@ def test_format_keeps_every_digit_of_long_results() -> None:
 def test_format_reports_out_of_range_value_as_calculator_error() -> None:
     with pytest.raises(ResultOutOfRangeError):
         format_result(Decimal("1E+1000000"))
+
+
+def test_format_rejects_value_below_range() -> None:
+    with pytest.raises(ResultOutOfRangeError):
+        format_result(Decimal("1E-2000000"))

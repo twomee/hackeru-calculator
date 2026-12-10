@@ -2,7 +2,8 @@
 
 from decimal import Decimal
 
-from calculator.core import decimal_context, require_finite, run_in_range
+from calculator._decimal import check_result_range, decimal_context
+from calculator.errors import InvalidOperandError
 
 
 def format_result(value: Decimal) -> str:
@@ -15,9 +16,11 @@ def format_result(value: Decimal) -> str:
     exact context: never the caller's global one, and never dropping digits.
 
     Raises ``InvalidOperandError`` for NaN or Infinity and ``ResultOutOfRangeError`` for
-    values outside the calculator's exponent range.
+    values outside the calculator's range (1E-999999 to 1E+999999).
     """
-    require_finite(value, message="result must be a finite number")
+    if not value.is_finite():
+        raise InvalidOperandError("result must be a finite number")
+    check_result_range(value)
     if value == 0:
         return "0"  # also covers -0 and 0.000
-    return format(run_in_range(lambda: value.normalize(decimal_context())), "f")
+    return format(value.normalize(decimal_context()), "f")

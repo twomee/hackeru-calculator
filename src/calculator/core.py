@@ -2,40 +2,28 @@
 
 Precision policy:
 
-* ``+``, ``-`` and ``*`` are **exact**: they run with the maximum precision ``decimal``
-  supports, so every digit of the result is correct, however long it is.
-* ``/`` is rounded to ``DIVISION_PRECISION`` significant digits, because results like
-  ``1 / 3`` have no finite decimal representation.
+* ``+``, ``-`` and ``*`` are **exact**: every digit of the result is correct, however
+  long it is.
+* ``/`` is exact whenever the quotient has a finite decimal form (``1 / 8`` → ``0.125``,
+  ``123456789012345678901234567891 / 2`` → ``...945.5``). Quotients that repeat forever
+  (``1 / 3``) are rounded to ``DIVISION_PRECISION`` significant digits.
 
-Every operation runs in a fresh context from ``decimal_context()``. Every field of that
-context is pinned explicitly, so results never depend on Python's global decimal state
-(neither the thread's current context nor ``decimal.DefaultContext``), and calls never
-share mutable state (context flags) with each other or with other threads.
+Operands and results must lie within the range ``1E-999999`` to ``1E+999999`` (see
+``_decimal``). Every operation runs in a fresh, fully pinned decimal context, so results
+never depend on Python's global decimal state and calls never share mutable state.
 
 The only exceptions this module raises for ``Decimal`` input are ``CalculatorError``
 subclasses.
 """
 
 from collections.abc import Callable
-from decimal import (
-    MAX_PREC,
-    ROUND_HALF_EVEN,
-    Context,
-    Decimal,
-    DivisionByZero,
-    InvalidOperation,
-    Overflow,
-    Underflow,
-)
+from decimal import Context, Decimal, Inexact
 from enum import Enum
 
-from calculator.errors import DivisionByZeroError, InvalidOperandError, ResultOutOfRangeError
+from calculator._decimal import decimal_context, require_valid_operands, run_in_range
+from calculator.errors import DivisionByZeroError
 
 DIVISION_PRECISION = 28
-
-# Python's own default exponent limits, pinned so changes to DefaultContext can't leak in.
-_EMAX = 999_999
-_EMIN = -999_999
 
 
 class Operator(Enum):
@@ -47,77 +35,57 @@ class Operator(Enum):
     DIVIDE = "/"
 
 
-def decimal_context(precision: int = MAX_PREC) -> Context:
-    """Return a new, fully specified context. The default precision means "exact"."""
-    return Context(
-        prec=precision,
-        rounding=ROUND_HALF_EVEN,
-        Emax=_EMAX,
-        Emin=_EMIN,
-        capitals=1,
-        clamp=0,
-        flags=[],
-        traps=[InvalidOperation, DivisionByZero, Overflow, Underflow],
-    )
-
-
-def require_finite(*values: Decimal, message: str = "operands must be finite numbers") -> None:
-    """Raise ``InvalidOperandError`` unless every value is finite (not NaN or Infinity)."""
-    if not all(value.is_finite() for value in values):
-        raise InvalidOperandError(message)
-
-
-def run_in_range(operation: Callable[[], Decimal]) -> Decimal:
-    """Run a decimal computation, turning exponent overflow/underflow into a CalculatorError."""
-    try:
-        return operation()
-    except Overflow as error:
-        raise ResultOutOfRangeError("result is too large") from error
-    except Underflow as error:
-        raise ResultOutOfRangeError("result is too small") from error
-
-
-def _apply(
-    operation: Callable[[Context, Decimal, Decimal], Decimal],
-    left: Decimal,
-    right: Decimal,
-    *,
-    precision: int = MAX_PREC,
-    reject_zero_divisor: bool = False,
+def _exact(
+    operation: Callable[[Context, Decimal, Decimal], Decimal], left: Decimal, right: Decimal
 ) -> Decimal:
-    require_finite(left, right)  # first, so NaN / 0 reports the bad operand
-    if reject_zero_divisor and right == 0:
-        raise DivisionByZeroError("division by zero")
-    return run_in_range(lambda: operation(decimal_context(precision), left, right))
+    require_valid_operands(left, right)
+    return run_in_range(lambda: operation(decimal_context(), left, right))
 
 
 def add(left: Decimal, right: Decimal) -> Decimal:
     """Return ``left + right`` exactly."""
-    return _apply(Context.add, left, right)
+    return _exact(Context.add, left, right)
 
 
 def subtract(left: Decimal, right: Decimal) -> Decimal:
     """Return ``left - right`` exactly."""
-    return _apply(Context.subtract, left, right)
+    return _exact(Context.subtract, left, right)
 
 
 def multiply(left: Decimal, right: Decimal) -> Decimal:
     """Return ``left * right`` exactly."""
-    return _apply(Context.multiply, left, right)
+    return _exact(Context.multiply, left, right)
+
+
+def _significant_digits(value: Decimal) -> int:
+    return len(value.as_tuple().digits)
+
+
+def _quotient(left: Decimal, right: Decimal) -> Decimal:
+    # If left / right terminates, its significant digits number at most
+    # digits(left) + log2(right), and log2(right) < 4 * digits(right). Dividing at that
+    # precision is therefore exact exactly when the quotient terminates; the Inexact flag
+    # tells us which case we're in. (Dividing at MAX_PREC instead would try to build a
+    # near-infinite expansion for 1 / 3.)
+    bound = _significant_digits(left) + 4 * _significant_digits(right) + 2
+    context = decimal_context(max(bound, DIVISION_PRECISION))
+    quotient = context.divide(left, right)
+    if not context.flags[Inexact]:
+        return quotient
+    # Repeating decimal: divide again at the target precision, so the result is rounded
+    # once (rounding the long quotient down to 28 digits could round twice).
+    return decimal_context(DIVISION_PRECISION).divide(left, right)
 
 
 def divide(left: Decimal, right: Decimal) -> Decimal:
-    """Return ``left / right``, rounded to ``DIVISION_PRECISION`` significant digits.
+    """Return ``left / right``: exact if the quotient terminates, else 28 significant digits.
 
     Raises ``DivisionByZeroError`` when ``right`` is zero (including ``-0``).
     """
-    return _apply(
-        Context.divide,
-        left,
-        right,
-        precision=DIVISION_PRECISION,
-        reject_zero_divisor=True,
-    )
+    require_valid_operands(left, right)  # first, so NaN / 0 reports the bad operand
+    if right == 0:
+        raise DivisionByZeroError("division by zero")
+    return run_in_range(lambda: _quotient(left, right))
 
 
 _OPERATIONS: dict[Operator, Callable[[Decimal, Decimal], Decimal]] = {

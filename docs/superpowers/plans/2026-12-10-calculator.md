@@ -146,7 +146,7 @@ def test_operator_symbols():
 ```
 
 - [ ] **Step 2:** `pytest tests/unit/test_core.py -v` → FAIL (import error).
-- [ ] **Step 3:** Implement. *(Updated after PR #7 reviews.)* Each operation runs in a fresh, fully pinned context from `decimal_context(precision=MAX_PREC)` (ROUND_HALF_EVEN, Emax/Emin ±999999, traps InvalidOperation/DivisionByZero/Overflow/Underflow). `+ - *` are exact (MAX_PREC); only `/` uses `DIVISION_PRECISION = 28`. Non-finite operands raise `InvalidOperandError` (checked before the zero check); Overflow/Underflow map to `ResultOutOfRangeError`. `calculate` dispatches through a `dict[Operator, Callable[[Decimal, Decimal], Decimal]]`.
+- [ ] **Step 3:** Implement. *(Updated after PR #7 reviews.)* Decimal plumbing lives in the private `calculator/_decimal.py`: `decimal_context(precision=MAX_PREC)` (fresh, fully pinned: ROUND_HALF_EVEN, Emax/Emin ±999999, traps InvalidOperation/DivisionByZero/Overflow/Underflow), `require_valid_operands` (finite and within range, else `InvalidOperandError`), `run_in_range` (Overflow/Underflow/out-of-range result → `ResultOutOfRangeError`). `+ - *` are exact; `/` is exact when the quotient terminates, else rounded to `DIVISION_PRECISION = 28`. `divide` validates operands before its zero check. `calculate` dispatches through a `dict[Operator, Callable[[Decimal, Decimal], Decimal]]`.
 - [ ] **Step 4:** `pytest tests/unit/test_core.py -v` → PASS; `mypy` and `ruff check` clean.
 - [ ] **Step 5:** Commit `#2 add arithmetic core with exact decimal operations`.
 

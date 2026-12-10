@@ -18,7 +18,7 @@ class DivisionByZeroError(CalculatorError):
 
 
 class InvalidOperandError(CalculatorError):
-    """An operand is not a finite number (NaN or Infinity)."""
+    """A value is not a valid calculator number: NaN, Infinity, or outside the range."""
 
 
 class ResultOutOfRangeError(CalculatorError):

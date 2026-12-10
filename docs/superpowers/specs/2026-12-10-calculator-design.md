@@ -105,7 +105,9 @@ tests/
 ```
 CalculatorError
 ├── ParseError              # malformed input, unknown operator, invalid number
-└── DivisionByZeroError
+├── DivisionByZeroError
+├── InvalidOperandError     # NaN / Infinity passed to the core directly (added after PR 2 review)
+└── ResultTooLargeError     # Decimal overflow (added after PR 2 review)
 ```
 The CLI catches `CalculatorError` only. Anything else is a real bug and is allowed to surface
 (we don't silently swallow unexpected failures).

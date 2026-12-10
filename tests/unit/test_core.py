@@ -2,8 +2,14 @@ from decimal import Decimal, localcontext
 
 import pytest
 
-from calculator.core import Operator, calculate, divide
-from calculator.errors import CalculatorError, DivisionByZeroError, ParseError
+from calculator.core import Operator, calculate, decimal_context, divide
+from calculator.errors import (
+    CalculatorError,
+    DivisionByZeroError,
+    InvalidOperandError,
+    ParseError,
+    ResultTooLargeError,
+)
 
 
 @pytest.mark.parametrize(
@@ -53,7 +59,35 @@ def test_result_ignores_global_decimal_context() -> None:
 def test_errors_share_base_class() -> None:
     assert issubclass(ParseError, CalculatorError)
     assert issubclass(DivisionByZeroError, CalculatorError)
+    assert issubclass(InvalidOperandError, CalculatorError)
+    assert issubclass(ResultTooLargeError, CalculatorError)
 
 
 def test_operator_symbols() -> None:
     assert [o.value for o in Operator] == ["+", "-", "*", "/"]
+
+
+@pytest.mark.parametrize("op", list(Operator))
+def test_every_operator_is_implemented(op: Operator) -> None:
+    # Guards the dispatch table: a new Operator member without an implementation fails here.
+    assert isinstance(calculate(op, Decimal(6), Decimal(3)), Decimal)
+
+
+@pytest.mark.parametrize("bad", ["NaN", "sNaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("op", list(Operator))
+def test_non_finite_operands_are_rejected(op: Operator, bad: str) -> None:
+    with pytest.raises(InvalidOperandError, match="operands must be finite numbers"):
+        calculate(op, Decimal(1), Decimal(bad))
+    with pytest.raises(InvalidOperandError, match="operands must be finite numbers"):
+        calculate(op, Decimal(bad), Decimal(1))
+
+
+def test_overflow_raises_calculator_error() -> None:
+    with pytest.raises(ResultTooLargeError, match="result is too large"):
+        calculate(Operator.MULTIPLY, Decimal("9E+999999"), Decimal(10))
+
+
+def test_operations_do_not_share_context_state() -> None:
+    divide(Decimal(1), Decimal(3))  # inexact: sets Inexact/Rounded flags on the context it uses
+    assert decimal_context() is not decimal_context()
+    assert not any(decimal_context().flags.values())

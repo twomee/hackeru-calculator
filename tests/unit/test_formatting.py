@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
 
@@ -36,3 +36,10 @@ def test_large_result_never_uses_scientific_notation() -> None:
 def test_tiny_result_never_uses_scientific_notation() -> None:
     tiny = calculate(Operator.DIVIDE, Decimal("1"), Decimal("1" + "0" * 30))
     assert format_result(tiny) == "0." + "0" * 29 + "1"
+
+
+def test_formatting_ignores_global_decimal_context() -> None:
+    one_third = calculate(Operator.DIVIDE, Decimal(1), Decimal(3))
+    with localcontext() as ctx:
+        ctx.prec = 5
+        assert format_result(one_third) == "0." + "3" * 28

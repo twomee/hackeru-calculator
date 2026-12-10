@@ -15,3 +15,11 @@ class ParseError(CalculatorError):
 
 class DivisionByZeroError(CalculatorError):
     """The right-hand operand of a division is zero."""
+
+
+class InvalidOperandError(CalculatorError):
+    """An operand is not a finite number (NaN or Infinity)."""
+
+
+class ResultTooLargeError(CalculatorError):
+    """The result exceeds the range ``Decimal`` can represent."""

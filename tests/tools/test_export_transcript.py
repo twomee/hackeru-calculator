@@ -267,9 +267,11 @@ def test_secrets_are_redacted_before_truncation() -> None:
     assert secret[:8] not in out  # not even a prefix of the token survives
 
 
-def test_home_path_is_only_masked_as_a_whole_path_component() -> None:
-    out = redact("/home/jane/x and /home/janet/y and -home-jane-x", home=HOME, emails=[])
-    assert out == "[REDACTED:home]/x and /home/janet/y and [REDACTED:home]-x"
+def test_home_path_is_masked_even_when_more_letters_follow() -> None:
+    # Masking "/home/janet" as well is harmless; leaving "/home/jane" visible in
+    # "/home/janex" (or its dashed form) would leak the real path.
+    out = redact("/home/jane/x and /home/janex and -home-janex", home=HOME, emails=[])
+    assert out == "[REDACTED:home]/x and [REDACTED:home]x and [REDACTED:home]x"
 
 
 @pytest.mark.parametrize(
@@ -483,3 +485,20 @@ def test_dashed_home_form_matches_claude_folder_naming() -> None:
 def test_empty_email_is_rejected(tmp_path: Path, bad: str) -> None:
     with pytest.raises(ValueError, match="empty email"):
         export(make_project(tmp_path), tmp_path / "T.txt", home=HOME, emails=[bad])
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "/", "home"])
+def test_home_that_is_not_an_absolute_directory_path_is_rejected(tmp_path: Path, bad: str) -> None:
+    # Masked everywhere, "" would hit between every character and "/" every separator.
+    with pytest.raises(ValueError, match="home path to mask"):
+        export(make_project(tmp_path), tmp_path / "T.txt", home=bad, emails=[])
+
+
+def test_home_with_a_trailing_slash_still_masks_the_bare_path(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    (project / "extra.jsonl").write_text(
+        entry(type="user", message={"content": "cwd is /home/jane"}) + "\n"
+    )
+    for home in (HOME + "/", HOME + "/ "):
+        export(project, tmp_path / "T.txt", home=home, emails=[])
+        assert "/home/jane" not in (tmp_path / "T.txt").read_text(), repr(home)

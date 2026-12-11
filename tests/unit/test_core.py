@@ -197,10 +197,31 @@ def test_terminating_quotients_are_exact(a: str, b: str, expected: str) -> None:
     [
         ("2", "3", "0.6666666666666666666666666667"),  # rounds up at the 28th digit
         ("1", "7", "0.1428571428571428571428571429"),
-        ("10", "3", "3.333333333333333333333333333"),  # 28 significant digits, not decimals
+        ("1", "300", "0.00" + "3" * 28),  # below 1: 28 significant digits
     ],
 )
-def test_non_terminating_quotients_round_to_28_digits(a: str, b: str, expected: str) -> None:
+def test_non_terminating_quotients_below_one_round_to_28_digits(
+    a: str, b: str, expected: str
+) -> None:
+    assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("10", "3", "3." + "3" * 28),
+        ("-10", "3", "-3." + "3" * 28),  # the sign doesn't change the digit count
+        ("29." + "9" * 34, "3", "10"),  # rounds up to a power of ten
+        ("200", "3", "66." + "6" * 27 + "7"),
+        # 31 integer digits: rounding to 28 significant digits would print "…333300".
+        ("1" + "0" * 29 + "1", "3", "3" * 30 + "." + "6" * 27 + "7"),
+        # 9.(27 nines)7666… has one integer digit, though it rounds to 10 at 28 digits.
+        ("29." + "9" * 27 + "3", "3", "9." + "9" * 27 + "8"),
+    ],
+)
+def test_non_terminating_quotients_keep_every_integer_digit_plus_28_decimals(
+    a: str, b: str, expected: str
+) -> None:
     assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
 
 
@@ -244,3 +265,35 @@ def test_digits_below_range_are_rounded_off(op: Operator, a: str, b: str, expect
 def test_result_rounding_to_zero_is_too_small() -> None:
     with pytest.raises(ResultOutOfRangeError, match="result is too small"):
         calculate(Operator.MULTIPLY, Decimal("1E-999999"), Decimal("0.1"))
+
+
+def test_terminating_quotient_with_digits_below_range_is_rounded_to_the_range() -> None:
+    # 3.000…003 / 2 = 1.5 + 1.5E-999999 terminates, but its last digit is below the range.
+    # Like + - *, it is rounded once to the range's last digit (half-even: …015 → …02),
+    # not cut down to 28 digits as if it repeated.
+    left = Decimal((0, (3, *[0] * 999_998, 3), -999_999))
+    result = divide(left, Decimal(2))
+    _, digits, exponent = result.as_tuple()
+    assert exponent == -999_999
+    assert digits[:2] == (1, 5) and digits[-2:] == (0, 2)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("9" * 30 + "E+999970", "1", "9" * 30 + "E+999970"),
+        ("4" + "9" * 29 + "E+999970", "0.5", "9" * 29 + "8E+999970"),
+    ],
+)
+def test_long_terminating_quotient_near_the_top_of_the_range_is_exact(
+    a: str, b: str, expected: str
+) -> None:
+    # In range but longer than 28 digits: the 28-digit fast path rounds it up past
+    # 1E+999999. Like multiply, division must return the exact value, not "too large".
+    assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+def test_quotient_past_the_top_of_the_range_is_still_too_large() -> None:
+    # 2.99…9E+999999 / 0.2 = 1.499…95E+1000000: really too large, after the exact path too.
+    with pytest.raises(ResultOutOfRangeError, match="too large"):
+        divide(Decimal("2" + "9" * 29 + "E+999970"), Decimal("0.2"))

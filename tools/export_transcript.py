@@ -71,8 +71,9 @@ def redact(text: str, *, home: str, emails: Sequence[str]) -> str:
     # The path itself, and Claude Code's log-folder form of it (every character that isn't
     # a letter or digit becomes "-").
     for form in (home, re.sub(r"[^A-Za-z0-9]", "-", home)):
-        # Not inside a longer name: "/home/jane" must not mask "/home/janet".
-        text = re.sub(re.escape(form) + r"(?![A-Za-z0-9_])", "[REDACTED:home]", text)
+        # Everywhere, even inside a longer name: masking "/home/janet" too is harmless,
+        # while leaving the prefix of "/home/janex" visible would leak the real path.
+        text = text.replace(form, "[REDACTED:home]")
     for email in emails:
         text = re.sub(re.escape(email), "[REDACTED:email]", text, flags=re.IGNORECASE)
     for pattern in _SECRET_PATTERNS:
@@ -314,6 +315,11 @@ def export(project_dir: Path, output: Path, *, home: str, emails: Sequence[str])
     sessions = _by_start_time(project_dir.glob("*.jsonl"))
     if not sessions:
         raise FileNotFoundError(f"no session logs (*.jsonl) in {project_dir}")
+    home = home.strip()
+    if not (home.startswith("/") and home.strip("/")):
+        # Masked everywhere, "" would hit between every character and "/" every separator.
+        raise ValueError(f"home path to mask must be an absolute directory path, got {home!r}")
+    home = home.rstrip("/")  # "/home/jane/" must also mask a bare "/home/jane"
     if any(not email.strip() for email in emails):
         # An empty pattern would match between every character and wreck the transcript.
         raise ValueError("empty email address given to mask")

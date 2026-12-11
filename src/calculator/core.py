@@ -6,7 +6,8 @@ Precision policy:
   long it is.
 * ``/`` is exact whenever the quotient has a finite decimal form (``1 / 8`` → ``0.125``,
   ``123456789012345678901234567891 / 2`` → ``...945.5``). Quotients that repeat forever
-  (``1 / 3``) are rounded to ``DIVISION_PRECISION`` significant digits.
+  (``1 / 3``) are rounded: below 1 to ``DIVISION_PRECISION`` significant digits, and
+  from 1 up to ``DIVISION_PRECISION`` decimal places, keeping every integer digit.
 
 Operands and results must lie within the range ``1E-999999`` to ``1E+999999`` (see
 ``_decimal``). Every operation runs in a fresh, fully pinned decimal context, so results
@@ -17,7 +18,7 @@ subclasses.
 """
 
 from collections.abc import Callable
-from decimal import Context, Decimal, Inexact
+from decimal import ROUND_DOWN, Context, Decimal, Inexact, Overflow
 from enum import Enum
 
 from calculator._decimal import (
@@ -25,7 +26,6 @@ from calculator._decimal import (
     decimal_context,
     fit_to_range,
     guard_range,
-    is_in_range,
     range_rounding_context,
     valid_operands,
 )
@@ -73,9 +73,16 @@ def _quotient(left: Decimal, right: Decimal) -> Decimal:
     # Fast path: most quotients (6 / 3, 1 / 8, 1 / 3 ...) are settled at 28 digits. The
     # range-rounding context also drops digits below 1E-999999 in the same single rounding.
     rounding = range_rounding_context(DIVISION_PRECISION)
-    rounded = rounding.divide(left, right)
-    if not rounding.flags[Inexact]:
-        return rounded  # exact, and within range
+    rounded: Decimal | None
+    try:
+        rounded = rounding.divide(left, right)
+    except Overflow:
+        # Rounding to 28 digits went past 1E+999999, but a longer exact quotient may
+        # still be in range ("9" * 30 + "E+999970" / 1): let the exact path decide.
+        rounded = None
+    else:
+        if not rounding.flags[Inexact]:
+            return rounded  # exact, and within range
 
     # Is the quotient a longer terminating decimal? If left / right terminates, it has at
     # most digits(left) + log2(right) significant digits, and log2(right) < 4 * digits(right).
@@ -83,17 +90,35 @@ def _quotient(left: Decimal, right: Decimal) -> Decimal:
     bound = _significant_digits(left) + 4 * _significant_digits(right) + 2
     exact = decimal_context(bound)
     quotient = exact.divide(left, right)
-    if not exact.flags[Inexact] and is_in_range(quotient):
-        return quotient
+    if not exact.flags[Inexact]:
+        # Terminating. Like + - *, digits below the range are rounded off once.
+        return fit_to_range(quotient)
 
-    # Repeating (or needs digits below the range): the 28-digit value, rounded once.
+    # Repeating, from 1 up: every integer digit, plus 28 decimals. Rounding inside the
+    # integer part would print a wrong whole number (1000000000000000000000000000001 / 3
+    # → "…333300"). These digits sit far above the range's last digit, so a plain context
+    # rounds once (and still traps Overflow for a quotient that is really too large).
+    integer_digits = _integer_digits(left, right)
+    if integer_digits:
+        return decimal_context(integer_digits + DIVISION_PRECISION).divide(left, right)
+
+    # Repeating, below 1: the 28-digit value, rounded once (also to the range's last digit).
+    assert rounded is not None  # only a quotient above 1E+999970 can overflow at 28 digits
     if not rounded:
         raise ResultOutOfRangeError(TOO_SMALL)
     return rounded
 
 
+def _integer_digits(left: Decimal, right: Decimal) -> int:
+    """Digits before the decimal point of ``|left / right|`` (0 when it is below 1)."""
+    # Truncating, unlike rounding, can't carry 9.99… up to 10 and miscount the digits.
+    truncating = decimal_context(DIVISION_PRECISION)
+    truncating.rounding = ROUND_DOWN
+    return max(truncating.divide(left, right).adjusted() + 1, 0)
+
+
 def divide(left: Decimal, right: Decimal) -> Decimal:
-    """Return ``left / right``: exact if the quotient terminates, else 28 significant digits.
+    """Return ``left / right``: exact if the quotient terminates, else rounded (see module).
 
     Raises ``DivisionByZeroError`` when ``right`` is zero (including ``-0``).
     """

@@ -70,7 +70,7 @@ def test_windows_line_endings() -> None:
 
 def test_ctrl_c_exits_cleanly() -> None:
     class Interrupting(io.StringIO):
-        def readline(self, size: int | None = -1, /) -> str:
+        def readline(self, size: int = -1, /) -> str:  # type: ignore[override]  # as in typeshed
             raise KeyboardInterrupt
 
     out = io.StringIO()
@@ -313,7 +313,7 @@ def test_second_ctrl_c_during_goodbye_exits_quietly(monkeypatch: pytest.MonkeyPa
             return super().write(text)
 
     class Interrupting(io.StringIO):
-        def readline(self, size: int | None = -1, /) -> str:
+        def readline(self, size: int = -1, /) -> str:  # type: ignore[override]  # as in typeshed
             raise KeyboardInterrupt
 
     monkeypatch.setattr(sys, "stdin", Interrupting())
@@ -343,9 +343,9 @@ def test_error_line_is_not_written_to_stdout_when_stderr_is_closed() -> None:
 def test_lines_are_read_in_bounded_chunks() -> None:
     # "Never held in memory whole": every read must ask for a bounded number of characters.
     class RecordingStream(io.StringIO):
-        sizes: list[int | None]
+        sizes: list[int]
 
-        def readline(self, size: int | None = -1, /) -> str:
+        def readline(self, size: int = -1, /) -> str:  # type: ignore[override]  # as in typeshed
             self.sizes.append(size)
             return super().readline(size)
 

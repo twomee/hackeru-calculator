@@ -19,7 +19,7 @@ dev = [
     "pre-commit>=4.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
-    "ruff>=0.8",
+    "ruff==0.17.7",  # same version as the pre-commit hook (tests/tools/test_tool_versions.py)
 ]
 
 [project.scripts]
@@ -48,7 +48,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "N", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tools"]
+files = ["src", "tools", "tests"]
 
 [tool.ruff.lint.per-file-ignores]
 # These tests feed deliberately confusable characters (Unicode minus, full-width digits).

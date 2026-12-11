@@ -18,7 +18,7 @@ subclasses.
 """
 
 from collections.abc import Callable
-from decimal import ROUND_DOWN, Context, Decimal, Inexact
+from decimal import ROUND_DOWN, Context, Decimal, Inexact, Overflow
 from enum import Enum
 
 from calculator._decimal import (
@@ -73,9 +73,16 @@ def _quotient(left: Decimal, right: Decimal) -> Decimal:
     # Fast path: most quotients (6 / 3, 1 / 8, 1 / 3 ...) are settled at 28 digits. The
     # range-rounding context also drops digits below 1E-999999 in the same single rounding.
     rounding = range_rounding_context(DIVISION_PRECISION)
-    rounded = rounding.divide(left, right)
-    if not rounding.flags[Inexact]:
-        return rounded  # exact, and within range
+    rounded: Decimal | None
+    try:
+        rounded = rounding.divide(left, right)
+    except Overflow:
+        # Rounding to 28 digits went past 1E+999999, but a longer exact quotient may
+        # still be in range ("9" * 30 + "E+999970" / 1): let the exact path decide.
+        rounded = None
+    else:
+        if not rounding.flags[Inexact]:
+            return rounded  # exact, and within range
 
     # Is the quotient a longer terminating decimal? If left / right terminates, it has at
     # most digits(left) + log2(right) significant digits, and log2(right) < 4 * digits(right).
@@ -87,16 +94,19 @@ def _quotient(left: Decimal, right: Decimal) -> Decimal:
         # Terminating. Like + - *, digits below the range are rounded off once.
         return fit_to_range(quotient)
 
-    # Repeating. Below 1: the 28-digit value, rounded once (also to the range's last digit).
+    # Repeating, from 1 up: every integer digit, plus 28 decimals. Rounding inside the
+    # integer part would print a wrong whole number (1000000000000000000000000000001 / 3
+    # → "…333300"). These digits sit far above the range's last digit, so a plain context
+    # rounds once (and still traps Overflow for a quotient that is really too large).
+    integer_digits = _integer_digits(left, right)
+    if integer_digits:
+        return decimal_context(integer_digits + DIVISION_PRECISION).divide(left, right)
+
+    # Repeating, below 1: the 28-digit value, rounded once (also to the range's last digit).
+    assert rounded is not None  # only a quotient above 1E+999970 can overflow at 28 digits
     if not rounded:
         raise ResultOutOfRangeError(TOO_SMALL)
-    integer_digits = _integer_digits(left, right)
-    if not integer_digits:
-        return rounded
-    # 1 or more: every integer digit, plus 28 decimals. Rounding inside the integer part
-    # would print a wrong whole number (1000000000000000000000000000001 / 3 → "…333300").
-    # These digits sit far above the range's last digit, so a plain context rounds once.
-    return decimal_context(integer_digits + DIVISION_PRECISION).divide(left, right)
+    return rounded
 
 
 def _integer_digits(left: Decimal, right: Decimal) -> int:

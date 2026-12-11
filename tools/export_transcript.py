@@ -318,6 +318,7 @@ def export(project_dir: Path, output: Path, *, home: str, emails: Sequence[str])
     if not (home.startswith("/") and home.strip("/ ")):
         # Masked everywhere, "" would hit between every character and "/" every separator.
         raise ValueError(f"home path to mask must be an absolute directory path, got {home!r}")
+    home = home.rstrip("/")  # "/home/jane/" must also mask a bare "/home/jane"
     if any(not email.strip() for email in emails):
         # An empty pattern would match between every character and wreck the transcript.
         raise ValueError("empty email address given to mask")

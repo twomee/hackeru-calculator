@@ -492,3 +492,12 @@ def test_home_that_is_not_an_absolute_directory_path_is_rejected(tmp_path: Path,
     # Masked everywhere, "" would hit between every character and "/" every separator.
     with pytest.raises(ValueError, match="home path to mask"):
         export(make_project(tmp_path), tmp_path / "T.txt", home=bad, emails=[])
+
+
+def test_home_with_a_trailing_slash_still_masks_the_bare_path(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    (project / "extra.jsonl").write_text(
+        entry(type="user", message={"content": "cwd is /home/jane"}) + "\n"
+    )
+    export(project, tmp_path / "T.txt", home=HOME + "/", emails=[])
+    assert "/home/jane" not in (tmp_path / "T.txt").read_text()

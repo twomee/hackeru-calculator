@@ -276,3 +276,24 @@ def test_terminating_quotient_with_digits_below_range_is_rounded_to_the_range() 
     _, digits, exponent = result.as_tuple()
     assert exponent == -999_999
     assert digits[:2] == (1, 5) and digits[-2:] == (0, 2)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("9" * 30 + "E+999970", "1", "9" * 30 + "E+999970"),
+        ("4" + "9" * 29 + "E+999970", "0.5", "9" * 29 + "8E+999970"),
+    ],
+)
+def test_long_terminating_quotient_near_the_top_of_the_range_is_exact(
+    a: str, b: str, expected: str
+) -> None:
+    # In range but longer than 28 digits: the 28-digit fast path rounds it up past
+    # 1E+999999. Like multiply, division must return the exact value, not "too large".
+    assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+def test_quotient_past_the_top_of_the_range_is_still_too_large() -> None:
+    # 2.99…9E+999999 / 0.2 = 1.499…95E+1000000: really too large, after the exact path too.
+    with pytest.raises(ResultOutOfRangeError, match="too large"):
+        divide(Decimal("2" + "9" * 29 + "E+999970"), Decimal("0.2"))

@@ -167,7 +167,8 @@ Ctrl-C ends the session cleanly too (no traceback). `help` prints usage.
   (`123456789012345678901234567891 / 2` → `61728394506172839450617283945.5`). Only repeating
   decimals are rounded, to 28 significant digits (Python's default precision):
   `1 / 3` → `0.3333333333333333333333333333`. *(PR #7 review.)* *(Superseded by PR #11: from 1 up, repeating
-  quotients keep every integer digit plus 28 decimals. See ADR 0001.)*
+  quotients keep every integer digit plus 28 decimals, and a terminating quotient is exact
+  up to the range, with digits below 1E-999999 rounded off as for `+ - *`. See ADR 0001.)*
 - The calculator's range is `1E-999999` to `1E+999999` (Python's default exponent limits).
   Only significant digits count: trailing zeros are ignored and zero is always in range.
   Operands outside it are rejected. A result above it raises "result is too large" instead of

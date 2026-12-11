@@ -40,6 +40,8 @@ Alternatives rejected:
   "Below 1" means the exact quotient: `2.(31 nines) / 3` = 0.999…9666 rounds to `1`.
 - Like `+ - *`, a division result with digits below `1E-999999` is rounded once to the
   range's last digit, whether the quotient terminates or repeats.
+  A terminating quotient near `1E+999999` with more than 28 digits is exact too: an
+  earlier version reported it as too large, because its 28-digit first try rounded past the limit.
 - Output formatting has to handle `Decimal` quirks explicitly: `-0`, trailing zeros, and
   exponent notation such as `1E+2`.
 - `Decimal` is slower than `float`. That's irrelevant for one interactive operation per line.

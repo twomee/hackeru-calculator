@@ -30,9 +30,11 @@ Alternatives rejected:
   used 28 digits for everything and silently changed the last digits of large results. A
   review caught it.
 - Division is exact when the quotient terminates (`…891 / 2` → `…945.5`). Repeating quotients
-  are rounded (`1 / 3` → `0.3333333333333333333333333333`). The core first divides at a
-  precision just large enough to hold any terminating quotient of those operands, and checks
-  the `Inexact` flag to tell the two cases apart.
+  are rounded (`1 / 3` → `0.3333333333333333333333333333`). The core first tries 28 digits.
+  If that isn't exact, it divides again at a precision just large enough to hold any
+  terminating quotient of those operands, and the `Inexact` flag tells the two cases apart.
+  A repeating quotient so close to `1E+1000000` that it rounds up to it is reported as too
+  large: the rounded result is outside the range (only reachable with 2-million-digit operands).
 - Rounding to 28 *significant* digits for every quotient was a mistake for large ones: once
   the integer part has 28 or more digits, rounding lands inside it and prints a wrong whole
   number (`1000000000000000000000000000001 / 3` → `…333300`, but the answer is `…333.67`).

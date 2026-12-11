@@ -499,5 +499,6 @@ def test_home_with_a_trailing_slash_still_masks_the_bare_path(tmp_path: Path) ->
     (project / "extra.jsonl").write_text(
         entry(type="user", message={"content": "cwd is /home/jane"}) + "\n"
     )
-    export(project, tmp_path / "T.txt", home=HOME + "/", emails=[])
-    assert "/home/jane" not in (tmp_path / "T.txt").read_text()
+    for home in (HOME + "/", HOME + "/ "):
+        export(project, tmp_path / "T.txt", home=home, emails=[])
+        assert "/home/jane" not in (tmp_path / "T.txt").read_text(), repr(home)

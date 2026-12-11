@@ -267,9 +267,11 @@ def test_secrets_are_redacted_before_truncation() -> None:
     assert secret[:8] not in out  # not even a prefix of the token survives
 
 
-def test_home_path_is_only_masked_as_a_whole_path_component() -> None:
-    out = redact("/home/jane/x and /home/janet/y and -home-jane-x", home=HOME, emails=[])
-    assert out == "[REDACTED:home]/x and /home/janet/y and [REDACTED:home]-x"
+def test_home_path_is_masked_even_when_more_letters_follow() -> None:
+    # Masking "/home/janet" as well is harmless; leaving "/home/jane" visible in
+    # "/home/janex" (or its dashed form) would leak the real path.
+    out = redact("/home/jane/x and /home/janex and -home-janex", home=HOME, emails=[])
+    assert out == "[REDACTED:home]/x and [REDACTED:home]x and [REDACTED:home]x"
 
 
 @pytest.mark.parametrize(

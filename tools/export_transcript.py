@@ -71,8 +71,9 @@ def redact(text: str, *, home: str, emails: Sequence[str]) -> str:
     # The path itself, and Claude Code's log-folder form of it (every character that isn't
     # a letter or digit becomes "-").
     for form in (home, re.sub(r"[^A-Za-z0-9]", "-", home)):
-        # Not inside a longer name: "/home/jane" must not mask "/home/janet".
-        text = re.sub(re.escape(form) + r"(?![A-Za-z0-9_])", "[REDACTED:home]", text)
+        # Everywhere, even inside a longer name: masking "/home/janet" too is harmless,
+        # while leaving the prefix of "/home/janex" visible would leak the real path.
+        text = text.replace(form, "[REDACTED:home]")
     for email in emails:
         text = re.sub(re.escape(email), "[REDACTED:email]", text, flags=re.IGNORECASE)
     for pattern in _SECRET_PATTERNS:

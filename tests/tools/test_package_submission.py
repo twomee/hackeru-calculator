@@ -38,6 +38,8 @@ def repo(tmp_path: Path) -> Path:
     )
     subprocess.run([*GIT, "add", "-A"], cwd=root, check=True)
     subprocess.run([*GIT, "commit", "-q", "-m", "init"], cwd=root, check=True)
+    # As if main had been pushed: origin/main points at the same commit.
+    subprocess.run([*GIT, "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=root, check=True)
     return root
 
 
@@ -262,3 +264,12 @@ def test_email_without_a_value_is_a_usage_error(repo: Path, pdf: Path) -> None:
     assert result.returncode != 0
     assert "usage:" in result.stderr
     assert "unbound variable" not in result.stderr
+
+
+def test_main_must_be_pushed(repo: Path, project_dir: Path, pdf: Path) -> None:
+    # The ZIP's history should be the history on GitHub, not local commits nobody can see.
+    subprocess.run([*GIT, "commit", "-q", "--allow-empty", "-m", "local"], cwd=repo, check=True)
+    result = package(repo, *default_args(pdf, project_dir))
+    assert result.returncode != 0
+    assert "main is not the same as origin/main" in result.stderr
+    assert not (repo / "dist").exists()

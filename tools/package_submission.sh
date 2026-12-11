@@ -66,6 +66,9 @@ cd "$repo_root"
   fail "must be on main (the submission is the merged code), not $(git branch --show-current)"
 [[ -z "$(git status --porcelain)" ]] ||
   fail "working tree has uncommitted changes; commit or stash them first"
+# Compared with the last fetched origin/main (no network): run `git pull` first if unsure.
+[[ "$(git rev-parse main)" == "$(git rev-parse --verify --quiet origin/main)" ]] ||
+  fail "main is not the same as origin/main; push (or pull) first, so the ZIP matches GitHub"
 
 echo "Exporting transcript..."
 "$PYTHON" -m tools.export_transcript \

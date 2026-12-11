@@ -26,7 +26,6 @@ from calculator._decimal import (
     decimal_context,
     fit_to_range,
     guard_range,
-    is_in_range,
     range_rounding_context,
     valid_operands,
 )
@@ -84,10 +83,11 @@ def _quotient(left: Decimal, right: Decimal) -> Decimal:
     bound = _significant_digits(left) + 4 * _significant_digits(right) + 2
     exact = decimal_context(bound)
     quotient = exact.divide(left, right)
-    if not exact.flags[Inexact] and is_in_range(quotient):
-        return quotient
+    if not exact.flags[Inexact]:
+        # Terminating. Like + - *, digits below the range are rounded off once.
+        return fit_to_range(quotient)
 
-    # Repeating (or needs digits below the range). Below 1: the 28-digit value, rounded once.
+    # Repeating. Below 1: the 28-digit value, rounded once (also to the range's last digit).
     if not rounded:
         raise ResultOutOfRangeError(TOO_SMALL)
     integer_digits = _integer_digits(left, right)

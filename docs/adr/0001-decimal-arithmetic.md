@@ -37,6 +37,9 @@ Alternatives rejected:
   the integer part has 28 or more digits, rounding lands inside it and prints a wrong whole
   number (`1000000000000000000000000000001 / 3` → `…333300`, but the answer is `…333.67`).
   A final review caught it. Quotients from 1 up now keep every integer digit plus 28 decimals.
+  "Below 1" means the exact quotient: `2.(31 nines) / 3` = 0.999…9666 rounds to `1`.
+- Like `+ - *`, a division result with digits below `1E-999999` is rounded once to the
+  range's last digit, whether the quotient terminates or repeats.
 - Output formatting has to handle `Decimal` quirks explicitly: `-0`, trailing zeros, and
   exponent notation such as `1E+2`.
 - `Decimal` is slower than `float`. That's irrelevant for one interactive operation per line.

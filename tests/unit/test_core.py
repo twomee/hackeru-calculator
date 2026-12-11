@@ -197,10 +197,29 @@ def test_terminating_quotients_are_exact(a: str, b: str, expected: str) -> None:
     [
         ("2", "3", "0.6666666666666666666666666667"),  # rounds up at the 28th digit
         ("1", "7", "0.1428571428571428571428571429"),
-        ("10", "3", "3.333333333333333333333333333"),  # 28 significant digits, not decimals
+        ("1", "300", "0.00" + "3" * 28),  # below 1: 28 significant digits
     ],
 )
-def test_non_terminating_quotients_round_to_28_digits(a: str, b: str, expected: str) -> None:
+def test_non_terminating_quotients_below_one_round_to_28_digits(
+    a: str, b: str, expected: str
+) -> None:
+    assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("10", "3", "3." + "3" * 28),
+        ("200", "3", "66." + "6" * 27 + "7"),
+        # 31 integer digits: rounding to 28 significant digits would print "…333300".
+        ("1" + "0" * 29 + "1", "3", "3" * 30 + "." + "6" * 27 + "7"),
+        # 9.(27 nines)7666… has one integer digit, though it rounds to 10 at 28 digits.
+        ("29." + "9" * 27 + "3", "3", "9." + "9" * 27 + "8"),
+    ],
+)
+def test_non_terminating_quotients_keep_every_integer_digit_plus_28_decimals(
+    a: str, b: str, expected: str
+) -> None:
     assert divide(Decimal(a), Decimal(b)) == Decimal(expected)
 
 

@@ -70,7 +70,9 @@ Enter **one operation per line**: `<number> <operator> <number>`.
 
 **Results.** `+ - *` are exact, so every digit is kept, however many there are. Division is exact
 whenever the answer has a finite decimal form (`1 / 8` → `0.125`). Answers that repeat
-forever (`1 / 3`) are rounded to 28 significant digits. Results are always printed in plain
+forever are rounded to 28 decimal places, so every digit before the point is kept (`10 / 3` →
+`3.3333333333333333333333333333`); below 1 they keep 28 significant digits (`1 / 300` →
+`0.003333333333333333333333333333`). Results are always printed in plain
 notation, never as `1E+30`.
 
 **Errors** are printed, and the session continues. The program never shows a traceback.

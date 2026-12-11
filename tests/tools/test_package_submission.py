@@ -273,3 +273,10 @@ def test_main_must_be_pushed(repo: Path, project_dir: Path, pdf: Path) -> None:
     assert result.returncode != 0
     assert "main is not the same as origin/main" in result.stderr
     assert not (repo / "dist").exists()
+
+
+def test_missing_origin_main_says_to_fetch(repo: Path, project_dir: Path, pdf: Path) -> None:
+    subprocess.run([*GIT, "update-ref", "-d", "refs/remotes/origin/main"], cwd=repo, check=True)
+    result = package(repo, *default_args(pdf, project_dir))
+    assert result.returncode != 0
+    assert "no origin/main" in result.stderr

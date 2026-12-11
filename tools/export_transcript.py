@@ -315,6 +315,9 @@ def export(project_dir: Path, output: Path, *, home: str, emails: Sequence[str])
     sessions = _by_start_time(project_dir.glob("*.jsonl"))
     if not sessions:
         raise FileNotFoundError(f"no session logs (*.jsonl) in {project_dir}")
+    if not (home.startswith("/") and home.strip("/ ")):
+        # Masked everywhere, "" would hit between every character and "/" every separator.
+        raise ValueError(f"home path to mask must be an absolute directory path, got {home!r}")
     if any(not email.strip() for email in emails):
         # An empty pattern would match between every character and wreck the transcript.
         raise ValueError("empty email address given to mask")

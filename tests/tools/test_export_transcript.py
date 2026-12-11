@@ -485,3 +485,10 @@ def test_dashed_home_form_matches_claude_folder_naming() -> None:
 def test_empty_email_is_rejected(tmp_path: Path, bad: str) -> None:
     with pytest.raises(ValueError, match="empty email"):
         export(make_project(tmp_path), tmp_path / "T.txt", home=HOME, emails=[bad])
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "/", "home"])
+def test_home_that_is_not_an_absolute_directory_path_is_rejected(tmp_path: Path, bad: str) -> None:
+    # Masked everywhere, "" would hit between every character and "/" every separator.
+    with pytest.raises(ValueError, match="home path to mask"):
+        export(make_project(tmp_path), tmp_path / "T.txt", home=bad, emails=[])

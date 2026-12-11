@@ -16,8 +16,8 @@ def test_ruff_version_is_the_same_in_pyproject_and_pre_commit() -> None:
     pre_commit = (REPO_ROOT / ".pre-commit-config.yaml").read_text()
 
     pinned = re.search(r'"ruff==([0-9.]+)"', pyproject)
-    hook = re.search(r"ruff-pre-commit\n\s+rev: v([0-9.]+)", pre_commit)
+    hook = re.search(r"ruff-pre-commit[\s\S]*?rev: v([0-9.]+)", pre_commit)
 
     assert pinned is not None, "pyproject.toml must pin ruff exactly (ruff==X.Y.Z)"
     assert hook is not None
-    assert pinned[1] == hook[1]
+    assert pinned[1] == hook[1], f"pyproject has ruff {pinned[1]}, pre-commit has {hook[1]}"

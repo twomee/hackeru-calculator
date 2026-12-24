@@ -19,7 +19,7 @@ dev = [
     "pre-commit>=4.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
-    "ruff==0.17.7",  # same version as the pre-commit hook (tests/tools/test_tool_versions.py)
+    "ruff==0.17.8",  # same version as the pre-commit hook (tests/tools/test_tool_versions.py)
 ]
 
 [project.scripts]
